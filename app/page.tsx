@@ -1,0 +1,728 @@
+"use client";
+
+import React, { useState, useEffect, useRef } from "react";
+import { supabase } from "../lib/supabase";
+
+export default function LerwaDeliveryApp() {
+  const [partner, setPartner] = useState<any>(null);
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState("");
+  const [lang, setLang] = useState<"hi" | "en">("hi");
+
+  const [orders, setOrders] = useState<any[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [activeTab, setActiveTab] = useState<"pickup" | "out" | "return_exchange" | "delivered">("pickup");
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  const [scanInput, setScanInput] = useState("");
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanFeedback, setScanFeedback] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
+  const scannerRef = useRef<any>(null);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("lerwa_delivery_partner");
+    if (saved) {
+      try {
+        setPartner(JSON.parse(saved));
+      } catch {}
+    }
+  }, []);
+
+  useEffect(() => {
+    if (partner) fetchOrders();
+  }, [partner]);
+
+  const fetchOrders = async () => {
+    setLoadingOrders(true);
+    const { data } = await supabase
+      .from("orders")
+      .select("*")
+      .order("created_at", { ascending: false });
+    setOrders(Array.isArray(data) ? data : []);
+    setLoadingOrders(false);
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginLoading(true);
+    setLoginError("");
+    const cleanPhone = phone.trim().replace(/\D/g, "");
+
+    const { data, error } = await supabase
+      .from("delivery_partners")
+      .select("*")
+      .eq("phone", cleanPhone)
+      .eq("password", password.trim())
+      .maybeSingle();
+
+    setLoginLoading(false);
+    if (error) {
+      setLoginError(error.message);
+      return;
+    }
+    if (!data) {
+      setLoginError(
+        lang === "hi"
+          ? "गलत मोबाइल नंबर या पासवर्ड! एडमिन ऐप से बनी ID डालें।"
+          : "Invalid mobile number or password!"
+      );
+      return;
+    }
+    if (data.status === "blocked") {
+      setLoginError(
+        lang === "hi"
+          ? "आपका अकाउंट एडमिन द्वारा ब्लॉक किया गया है।"
+          : "Your account is blocked by Admin."
+      );
+      return;
+    }
+
+    localStorage.setItem("lerwa_delivery_partner", JSON.stringify(data));
+    setPartner(data);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem("lerwa_delivery_partner");
+    setPartner(null);
+  };
+
+  const getBucket = (statusRaw: string) => {
+    const s = String(statusRaw || "").toLowerCase().trim();
+    if (s === "delivered" || s === "returned_to_shop") return "delivered";
+    if (s === "out_for_delivery" || s === "out for delivery") return "out";
+    if (
+      s.includes("return") ||
+      s.includes("exchange") ||
+      s === "picked_up_return"
+    ) {
+      return "return_exchange";
+    }
+    return "pickup";
+  };
+
+  const updateOrderStatus = async (orderId: string, newStatus: string) => {
+    setUpdatingId(orderId);
+    const { error } = await supabase
+      .from("orders")
+      .update({
+        status: newStatus,
+        delivery_partner_id: partner?.id || null,
+        delivery_partner_name: partner?.name || "",
+      })
+      .eq("id", orderId);
+
+    if (error) {
+      await supabase.from("orders").update({ status: newStatus }).eq("id", orderId);
+    }
+    setUpdatingId(null);
+    await fetchOrders();
+  };
+
+  const processScanOrId = async (rawCode: string) => {
+    const clean = rawCode.trim().toUpperCase().replace(/^#/, "");
+    if (!clean) return;
+
+    const matched = orders.find((o) => {
+      const idStr = String(o.id || "").toUpperCase();
+      const shortId = idStr.slice(0, 8);
+      const orderNum = String(o.order_number || "").toUpperCase();
+      return idStr === clean || shortId === clean || orderNum === clean || idStr.startsWith(clean);
+    });
+
+    if (!matched) {
+      setScanFeedback({
+        type: "err",
+        msg:
+          lang === "hi"
+            ? `ऑर्डर ID "${clean}" नहीं मिला! सही ID या QR स्कैन करें।`
+            : `Order ID "${clean}" not found!`,
+      });
+      return;
+    }
+
+    const bucket = getBucket(matched.status);
+    const s = String(matched.status || "").toLowerCase();
+
+    if (bucket === "pickup") {
+      await updateOrderStatus(matched.id, "out_for_delivery");
+      setActiveTab("out");
+      setScanFeedback({
+        type: "ok",
+        msg:
+          lang === "hi"
+            ? `✓ #${String(matched.id).slice(0, 8)} दुकान से पिकअप हो गया (Out for Delivery)`
+            : `✓ #${String(matched.id).slice(0, 8)} picked up from shop`,
+      });
+    } else if (bucket === "out") {
+      await updateOrderStatus(matched.id, "delivered");
+      setActiveTab("delivered");
+      setScanFeedback({
+        type: "ok",
+        msg:
+          lang === "hi"
+            ? `✅ #${String(matched.id).slice(0, 8)} सफलतापूर्वक डिलीवर हो गया!`
+            : `✅ #${String(matched.id).slice(0, 8)} marked as Delivered!`,
+      });
+    } else if (bucket === "return_exchange") {
+      if (s === "picked_up_return") {
+        await updateOrderStatus(matched.id, "returned_to_shop");
+        setActiveTab("delivered");
+        setScanFeedback({
+          type: "ok",
+          msg:
+            lang === "hi"
+              ? `✅ #${String(matched.id).slice(0, 8)} दुकान (Lerwa Fashion) पर जमा हो गया!`
+              : `✅ #${String(matched.id).slice(0, 8)} dropped off at shop!`,
+        });
+      } else {
+        await updateOrderStatus(matched.id, "picked_up_return");
+        setActiveTab("return_exchange");
+        setScanFeedback({
+          type: "ok",
+          msg:
+            lang === "hi"
+              ? `✓ #${String(matched.id).slice(0, 8)} कस्टमर से पिकअप हो गया — अब दुकान पर जमा करें`
+              : `✓ #${String(matched.id).slice(0, 8)} picked up from customer`,
+        });
+      }
+    } else {
+      setScanFeedback({
+        type: "err",
+        msg:
+          lang === "hi"
+            ? `यह ऑर्डर (#${String(matched.id).slice(0, 8)}) पहले ही पूरा हो चुका है।`
+            : `Order #${String(matched.id).slice(0, 8)} is already completed.`,
+      });
+    }
+
+    setScanInput("");
+  };
+
+  useEffect(() => {
+    if (!scannerOpen) {
+      if (scannerRef.current) {
+        scannerRef.current.stop().catch(() => {});
+        scannerRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    import("html5-qrcode").then(({ Html5Qrcode }) => {
+      if (cancelled) return;
+      const qr = new Html5Qrcode("lerwa-qr-reader");
+      scannerRef.current = qr;
+      qr.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        (decodedText) => {
+          setScannerOpen(false);
+          processScanOrId(decodedText);
+        },
+        () => {}
+      ).catch(() => {
+        setScanFeedback({
+          type: "err",
+          msg:
+            lang === "hi"
+              ? "कैमरा अनुमति नहीं मिली — नीचे Order ID टाइप करके Verify दबाएं।"
+              : "Camera permission unavailable — enter Order ID below.",
+        });
+        setScannerOpen(false);
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (scannerRef.current) {
+        scannerRef.current.stop().catch(() => {});
+        scannerRef.current = null;
+      }
+    };
+  }, [scannerOpen]);
+
+  const buildWhatsAppLink = (order: any) => {
+    const rawPhone = String(order.customer_phone || order.phone || "").replace(/\D/g, "");
+    const fullPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+    const shortId = String(order.id || "").slice(0, 8);
+    const custName = order.customer_name || "Customer";
+    const bucket = getBucket(order.status);
+
+    let text = `Hi ${custName}, Lerwa Store se aapka order #${shortId} (${
+      order.product_name || order.title || "Item"
+    }) delivery ke liye aa raha hai.`;
+
+    if (bucket === "return_exchange") {
+      text = `Hi ${custName}, Lerwa Store se aapke Return/Exchange order #${shortId} (${
+        order.product_name || order.title || "Item"
+      }) ke pickup ke liye aa rahe hain.`;
+    }
+    return `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`;
+  };
+
+  if (!partner) {
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4 font-sans">
+        <form
+          onSubmit={handleLogin}
+          className="w-full max-w-sm bg-white border border-slate-200 rounded-3xl p-6 shadow-xl space-y-5"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-extrabold px-3 py-1 rounded-full bg-amber-100 text-amber-800">
+              DELIVERY PARTNER
+            </span>
+            <button
+              type="button"
+              onClick={() => setLang(lang === "hi" ? "en" : "hi")}
+              className="px-3 py-1 rounded-full border border-slate-200 text-xs font-bold text-slate-700 bg-slate-50 cursor-pointer"
+            >
+              {lang === "hi" ? "English" : "हिंदी"}
+            </button>
+          </div>
+
+          <div className="text-center space-y-1">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500 text-white font-black text-xl flex items-center justify-center shadow-md">
+              LS
+            </div>
+            <h1 className="text-xl font-black tracking-tight text-slate-900 pt-2">
+              LERWA STORE
+            </h1>
+            <p className="text-xs text-slate-500 font-medium">
+              {lang === "hi"
+                ? "डिलीवरी पार्टनर लॉगिन (मोबाइल नंबर और पासवर्ड)"
+                : "Delivery Partner Mobile & Password Login"}
+            </p>
+          </div>
+
+          {loginError && (
+            <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-semibold p-3 rounded-xl">
+              {loginError}
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <div>
+              <label className="text-xs font-bold text-slate-600 block mb-1">
+                {lang === "hi" ? "मोबाइल नंबर" : "Mobile Number"}
+              </label>
+              <input
+                type="tel"
+                required
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="10 अंकों का मोबाइल नंबर"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-sm font-semibold focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-600 block mb-1">
+                {lang === "hi" ? "पासवर्ड" : "Password"}
+              </label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-sm font-semibold focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loginLoading}
+              className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-sm shadow-md cursor-pointer transition"
+            >
+              {loginLoading
+                ? lang === "hi"
+                  ? "लॉगिन हो रहा है..."
+                  : "Logging in..."
+                : lang === "hi"
+                ? "लॉगिन करें →"
+                : "Login to Dashboard →"}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  const pickupOrders = orders.filter((o) => getBucket(o.status) === "pickup");
+  const outOrders = orders.filter((o) => getBucket(o.status) === "out");
+  const returnExchangeOrders = orders.filter((o) => getBucket(o.status) === "return_exchange");
+  const deliveredOrders = orders.filter((o) => getBucket(o.status) === "delivered");
+
+  const codCollected = deliveredOrders.reduce((sum, o) => {
+    const s = String(o.status || "").toLowerCase();
+    if (s === "returned_to_shop") return sum;
+    const isCod = !o.payment_method || String(o.payment_method).toLowerCase().includes("cod");
+    return isCod ? sum + Number(o.total_amount || o.price || 0) : sum;
+  }, 0);
+
+  const visibleOrders =
+    activeTab === "pickup"
+      ? pickupOrders
+      : activeTab === "out"
+      ? outOrders
+      : activeTab === "return_exchange"
+      ? returnExchangeOrders
+      : deliveredOrders;
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between shadow-xs">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-full bg-amber-500 text-white font-black text-sm flex items-center justify-center">
+            LS
+          </div>
+          <div>
+            <div className="font-black text-sm text-slate-900 leading-tight">
+              LERWA STORE
+            </div>
+            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+              DELIVERY APP
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setLang(lang === "hi" ? "en" : "hi")}
+            className="px-2.5 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+          >
+            {lang === "hi" ? "हिंदी" : "EN"}
+          </button>
+          <button
+            onClick={fetchOrders}
+            className="px-2.5 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+          >
+            {loadingOrders ? "..." : "↻"}
+          </button>
+          <button
+            onClick={handleLogout}
+            className="px-2.5 py-1.5 rounded-full bg-slate-900 text-white text-xs font-bold cursor-pointer"
+          >
+            {lang === "hi" ? "बाहर" : "Exit"}
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-md mx-auto p-4 space-y-4">
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] font-extrabold text-amber-800 uppercase">
+              {lang === "hi" ? "डिलीवरी पार्टनर" : "DELIVERY PARTNER"}
+            </div>
+            <div className="font-black text-sm text-slate-900">
+              {partner.name} • {partner.phone}
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-black">
+            ● ACTIVE
+          </span>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-black text-slate-800">
+              {lang === "hi"
+                ? "📷 QR स्कैन या Order ID से पिकअप / डिलीवर करें"
+                : "📷 Scan QR or Enter Order ID"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setScannerOpen(!scannerOpen)}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-black cursor-pointer"
+            >
+              {scannerOpen
+                ? lang === "hi"
+                  ? "✕ बंद करें"
+                  : "✕ Close"
+                : lang === "hi"
+                ? "📷 कैमरा स्कैन"
+                : "📷 Scan QR"}
+            </button>
+          </div>
+
+          {scannerOpen && (
+            <div className="rounded-xl overflow-hidden border border-slate-300 bg-black">
+              <div id="lerwa-qr-reader" className="w-full" />
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={scanInput}
+              onChange={(e) => setScanInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && processScanOrId(scanInput)}
+              placeholder={
+                lang === "hi"
+                  ? "Order ID डालें (उदा. 8A12F4...)"
+                  : "Enter Order ID..."
+              }
+              className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-bold uppercase focus:outline-none focus:border-amber-500"
+            />
+            <button
+              type="button"
+              onClick={() => processScanOrId(scanInput)}
+              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black cursor-pointer"
+            >
+              Verify
+            </button>
+          </div>
+
+          {scanFeedback && (
+            <div
+              className={`text-xs font-bold px-3 py-2 rounded-xl ${
+                scanFeedback.type === "ok"
+                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                  : "bg-red-50 text-red-700 border border-red-200"
+              }`}
+            >
+              {scanFeedback.msg}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <div className="text-[11px] font-extrabold text-slate-500 uppercase mb-2 tracking-wider">
+            {lang === "hi" ? "ऑर्डर डैशबोर्ड" : "ORDER DASHBOARD"}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              onClick={() => setActiveTab("pickup")}
+              className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === "pickup"
+                  ? "bg-amber-100 border-amber-400 shadow-xs"
+                  : "bg-amber-50/60 border-amber-200"
+              }`}
+            >
+              <div className="text-2xl font-black text-slate-900">{pickupOrders.length}</div>
+              <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
+                {lang === "hi" ? "दुकान से पिकअप" : "PICKUP READY"}
+              </div>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("out")}
+              className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === "out"
+                  ? "bg-sky-100 border-sky-400 shadow-xs"
+                  : "bg-sky-50/60 border-sky-200"
+              }`}
+            >
+              <div className="text-2xl font-black text-slate-900">{outOrders.length}</div>
+              <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
+                {lang === "hi" ? "रास्ते में (डिलीवरी)" : "OUT FOR DELIVERY"}
+              </div>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("return_exchange")}
+              className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === "return_exchange"
+                  ? "bg-rose-100 border-rose-400 shadow-xs"
+                  : "bg-rose-50/60 border-rose-200"
+              }`}
+            >
+              <div className="text-2xl font-black text-rose-900">
+                {returnExchangeOrders.length}
+              </div>
+              <div className="text-[11px] font-extrabold text-rose-800 mt-0.5">
+                {lang === "hi" ? "रिटर्न / एक्सचेंज पिकअप" : "RETURN / EXCHANGE"}
+              </div>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("delivered")}
+              className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === "delivered"
+                  ? "bg-emerald-100 border-emerald-400 shadow-xs"
+                  : "bg-emerald-50/60 border-emerald-200"
+              }`}
+            >
+              <div className="flex items-baseline justify-between">
+                <span className="text-2xl font-black text-slate-900">
+                  {deliveredOrders.length}
+                </span>
+                <span className="text-xs font-black text-emerald-800">
+                  ₹{codCollected}
+                </span>
+              </div>
+              <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
+                {lang === "hi" ? "डिलीवर व COD हिसाब" : "DELIVERED & COD"}
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-3 pt-1">
+          {visibleOrders.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 font-semibold">
+              {lang === "hi"
+                ? "इस सेक्शन में अभी कोई ऑर्डर नहीं है।"
+                : "No orders in this section right now."}
+            </div>
+          ) : (
+            visibleOrders.map((o) => {
+              const amount = o.total_amount || o.price || 0;
+              const isCod =
+                !o.payment_method || String(o.payment_method).toLowerCase().includes("cod");
+              const custPhone = o.customer_phone || o.phone || "";
+              const s = String(o.status || "").toLowerCase();
+              const isExchange = s.includes("exchange");
+
+              return (
+                <div
+                  key={o.id}
+                  className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-mono font-black text-slate-500">
+                          #{String(o.id).slice(0, 8)}
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-400">
+                          • Lerwa Fashion
+                        </span>
+                      </div>
+                      <h3 className="font-black text-sm text-slate-900 mt-0.5">
+                        {o.product_name || o.title || "Garment Order"}
+                      </h3>
+                      <div className="text-xs text-slate-500 font-semibold">
+                        Qty: {o.quantity || 1}
+                      </div>
+                    </div>
+
+                    {activeTab === "return_exchange" ? (
+                      <span
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-black ${
+                          isExchange
+                            ? "bg-purple-100 text-purple-800"
+                            : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {isExchange ? "EXCHANGE" : "RETURN"}
+                      </span>
+                    ) : (
+                      <span
+                        className={`px-2.5 py-1 rounded-xl text-xs font-black ${
+                          isCod
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-emerald-100 text-emerald-800"
+                        }`}
+                      >
+                        {isCod ? `COD ₹${amount}` : `PAID ₹${amount}`}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-800">
+                        👤 {o.customer_name || "Customer"}
+                      </span>
+                      {custPhone && (
+                        <div className="flex items-center gap-1.5">
+                          <a
+                            href={`tel:${custPhone}`}
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold text-[11px]"
+                          >
+                            📞 Call
+                          </a>
+                          <a
+                            href={buildWhatsAppLink(o)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px]"
+                          >
+                            💬 WhatsApp Hi
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-slate-600 font-medium">
+                      📍 {o.address || o.delivery_address || "Pathrol / Madhupur"}
+                      {o.pincode ? ` - ${o.pincode}` : ""}
+                    </div>
+                  </div>
+
+                  {activeTab === "pickup" && (
+                    <button
+                      onClick={() => updateOrderStatus(o.id, "out_for_delivery")}
+                      disabled={updatingId === o.id}
+                      className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs cursor-pointer shadow-xs"
+                    >
+                      {updatingId === o.id
+                        ? "..."
+                        : lang === "hi"
+                        ? "📦 दुकान से पिकअप कन्फर्म करें →"
+                        : "📦 Confirm Shop Pickup →"}
+                    </button>
+                  )}
+
+                  {activeTab === "out" && (
+                    <button
+                      onClick={() => updateOrderStatus(o.id, "delivered")}
+                      disabled={updatingId === o.id}
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer shadow-xs"
+                    >
+                      {updatingId === o.id
+                        ? "..."
+                        : lang === "hi"
+                        ? "✅ डिलीवर पूरा हुआ (Mark Delivered)"
+                        : "✅ Mark as Delivered"}
+                    </button>
+                  )}
+
+                  {activeTab === "return_exchange" && (
+                    <>
+                      {s === "picked_up_return" ? (
+                        <button
+                          onClick={() => updateOrderStatus(o.id, "returned_to_shop")}
+                          disabled={updatingId === o.id}
+                          className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs cursor-pointer shadow-xs"
+                        >
+                          {updatingId === o.id
+                            ? "..."
+                            : lang === "hi"
+                            ? "🏪 दुकान (Lerwa Fashion) पर वापस जमा करें →"
+                            : "🏪 Confirm Drop-Off at Shop →"}
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => updateOrderStatus(o.id, "picked_up_return")}
+                          disabled={updatingId === o.id}
+                          className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs cursor-pointer shadow-xs"
+                        >
+                          {updatingId === o.id
+                            ? "..."
+                            : lang === "hi"
+                            ? "🔄 कस्टमर से पिकअप कन्फर्म करें →"
+                            : "🔄 Confirm Customer Pickup →"}
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  {activeTab === "delivered" && (
+                    <div className="text-center py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-black">
+                      {s === "returned_to_shop"
+                        ? "✓ दुकान पर वापस जमा हो चुका है"
+                        : "✓ सफलतापूर्वक डिलीवर हो चुका है"}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
