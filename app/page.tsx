@@ -27,8 +27,10 @@ export default function LerwaDeliveryApp() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [todayIds, setTodayIds] = useState<string[]>([]);
   const [codFilter, setCodFilter] = useState<"today" | "7days" | "date">("today");
-  const [fromDate, setFromDate] = useState("");
-  const [toDate, setToDate] = useState("");
+  const [draftFrom, setDraftFrom] = useState("");
+  const [draftTo, setDraftTo] = useState("");
+  const [appliedFrom, setAppliedFrom] = useState("");
+  const [appliedTo, setAppliedTo] = useState("");
   const getTodayStr = () => {
     const n = new Date();
     return n.getFullYear() + "-" + String(n.getMonth() + 1).padStart(2, "0") + "-" + String(n.getDate()).padStart(2, "0");
@@ -42,9 +44,9 @@ export default function LerwaDeliveryApp() {
   };
   const formatOrderDate = (o: any) => {
     const r = o.delivered_at || o.updated_at || o.created_at;
-    if (!r) return "Date N/A";
+    if (!r) return "";
     const d = new Date(r);
-    return isNaN(d.getTime()) ? "Date N/A" : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+    return isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   };
   const isWithin7Days = (o: any) => {
     const dStr = getOrderDay(o);
@@ -56,9 +58,9 @@ export default function LerwaDeliveryApp() {
   };
   const matchDateRange = (o: any) => {
     const d = getOrderDay(o);
-    if (!fromDate && !toDate) return true;
-    const a = fromDate || toDate;
-    const b = toDate || fromDate;
+    if (!appliedFrom && !appliedTo) return true;
+    const a = appliedFrom || appliedTo;
+    const b = appliedTo || appliedFrom;
     const minD = a <= b ? a : b;
     const maxD = a <= b ? b : a;
     return d >= minD && d <= maxD;
@@ -841,33 +843,33 @@ export default function LerwaDeliveryApp() {
 
         {activeTab === "delivered" && (
           <div className="bg-white border border-emerald-300 rounded-2xl p-3 space-y-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setCodFilter("today")}
-                className={`px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer ${codFilter === "today" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
+                className={`flex-1 py-2 px-2 rounded-xl text-xs font-black cursor-pointer ${codFilter === "today" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
               >
                 Today ({deliveredOrders.length})
               </button>
               <button
                 type="button"
                 onClick={() => setCodFilter("7days")}
-                className={`px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer ${codFilter === "7days" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
+                className={`flex-1 py-2 px-2 rounded-xl text-xs font-black cursor-pointer ${codFilter === "7days" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
               >
                 Last 7 Days ({sevenDayOrders.length})
               </button>
               <button
                 type="button"
                 onClick={() => setCodFilter("date")}
-                className={`px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer ${codFilter === "date" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
+                className={`flex-1 py-2 px-2 rounded-xl text-xs font-black cursor-pointer ${codFilter === "date" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
               >
                 Filter by Date
               </button>
             </div>
 
-            <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-              <span className="text-xs font-bold text-slate-500">
-                {codFilter === "today" ? "Today Collection (" + todayKey + ")" : codFilter === "7days" ? "Last 7 Days Collection" : "Selected Date Collection"}
+            <div className="flex items-center justify-between pt-1.5 border-t border-slate-100">
+              <span className="text-xs font-bold text-slate-600">
+                {codFilter === "today" ? "Today Total (" + todayKey + ")" : codFilter === "7days" ? "Last 7 Days Total" : "Filtered Total (" + activeCodList.length + ")"}
               </span>
               <span className="text-sm font-black text-emerald-700">
                 {"\u20B9" + activeCodSum}
@@ -876,30 +878,30 @@ export default function LerwaDeliveryApp() {
 
             {codFilter === "date" && (
               <div className="pt-2 border-t border-slate-100 flex flex-wrap items-end gap-2 text-xs">
-                <div className="flex-1 min-w-[110px]">
+                <div className="flex-1 min-w-[105px]">
                   <label className="block text-[10px] font-bold text-slate-500 mb-0.5">From Date</label>
                   <input
                     type="date"
-                    value={fromDate}
-                    onChange={(e) => setFromDate(e.target.value)}
+                    value={draftFrom}
+                    onChange={(e) => setDraftFrom(e.target.value)}
                     className="w-full px-2 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-800"
                   />
                 </div>
-                <div className="flex-1 min-w-[110px]">
+                <div className="flex-1 min-w-[105px]">
                   <label className="block text-[10px] font-bold text-slate-500 mb-0.5">To Date</label>
                   <input
                     type="date"
-                    value={toDate}
-                    onChange={(e) => setToDate(e.target.value)}
+                    value={draftTo}
+                    onChange={(e) => setDraftTo(e.target.value)}
                     className="w-full px-2 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-800"
                   />
                 </div>
                 <button
                   type="button"
-                  onClick={() => { setFromDate(""); setToDate(""); }}
-                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-black cursor-pointer"
+                  onClick={() => { setAppliedFrom(draftFrom); setAppliedTo(draftTo); }}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white font-black cursor-pointer"
                 >
-                  All
+                  OK
                 </button>
               </div>
             )}
@@ -962,7 +964,7 @@ export default function LerwaDeliveryApp() {
                             : "bg-emerald-100 text-emerald-800"
                         }`}
                       >
-                        {isCod ? `{activeTab === "delivered" ? "\uD83D\uDCC5 " + formatOrderDate(o) + " | COD \u20B9" : "COD \u20B9"}${amount}` : `PAID ₹${amount}`}
+                        {isCod ? `{activeTab === "delivered" && formatOrderDate(o) ? formatOrderDate(o) + " | COD \u20B9" : "COD \u20B9"}${amount}` : `PAID ₹${amount}`}
                       </span>
                     )}
                   </div>
