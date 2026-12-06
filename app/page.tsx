@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "../lib/supabase";
@@ -26,10 +26,8 @@ export default function LerwaDeliveryApp() {
   const [activeTab, setActiveTab] = useState<"pickup" | "out" | "return_exchange" | "delivered">("pickup");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
-  // Local map of orderId -> YYYY-MM-DD when marked delivered on this device
   const [deliveredDateMap, setDeliveredDateMap] = useState<Record<string, string>>({});
 
-  // Live current date key (auto-updates at midnight 12:00 AM)
   const getTodayStr = () => {
     const now = new Date();
     const y = now.getFullYear();
@@ -59,8 +57,8 @@ export default function LerwaDeliveryApp() {
 
   const getOrderDeliveredDay = (order: any) => {
     if (deliveredDateMap[order.id]) return deliveredDateMap[order.id];
-    const raw = order.delivered_at || order.updated_at || order.created_at;
-    return toLocalYMD(raw);
+    const raw = order.delivered_at || order.updated_at;
+    return raw ? toLocalYMD(raw) : "past";
   };
 
   useEffect(() => {
@@ -78,7 +76,6 @@ export default function LerwaDeliveryApp() {
     }
   }, []);
 
-  // Auto-reset at midnight (12:00 AM)
   useEffect(() => {
     const timer = setInterval(() => {
       const latest = getTodayStr();
@@ -254,7 +251,6 @@ export default function LerwaDeliveryApp() {
       localStorage.setItem("lerwa_delivered_dates", JSON.stringify(nextMap));
     }
 
-    // Try updating with delivered_at & updated_at, fallback cleanly if columns don't exist
     const { error } = await supabase
       .from("orders")
       .update({
@@ -532,7 +528,6 @@ export default function LerwaDeliveryApp() {
   const outOrders = orders.filter((o) => getBucket(o.status) === "out");
   const returnExchangeOrders = orders.filter((o) => getBucket(o.status) === "return_exchange");
 
-  // इस डिलीवरी बॉय से जुड़े डिलीवर ऑर्डर्स (या बिना partner_id वाले पुराने ऑर्डर्स)
   const myDeliveredOrders = orders.filter((o) => {
     if (getBucket(o.status) !== "delivered") return false;
     if (o.delivery_partner_id && partner?.id) {
@@ -541,12 +536,10 @@ export default function LerwaDeliveryApp() {
     return true;
   });
 
-  // 1. केवल आज (Current Date: todayKey) का COD और डिलीवर
   const todayDeliveredOrders = myDeliveredOrders.filter(
     (o) => getOrderDeliveredDay(o) === todayKey
   );
 
-  // 2. आज से पहले (Past Dates < todayKey) का सारा COD और डिलीवर (केवल History में दिखेगा)
   const pastDeliveredOrders = myDeliveredOrders.filter(
     (o) => getOrderDeliveredDay(o) !== todayKey
   );
@@ -561,7 +554,6 @@ export default function LerwaDeliveryApp() {
 
   const todayCodCollected = calcCodSum(todayDeliveredOrders);
 
-  // History सेक्शन के अंदर चुनी गई तारीख़ (या आज से पहले के सभी दिन)
   const historyFilteredOrders = historyDate
     ? pastDeliveredOrders.filter((o) => getOrderDeliveredDay(o) === historyDate)
     : pastDeliveredOrders;
@@ -618,7 +610,6 @@ export default function LerwaDeliveryApp() {
             {loadingOrders ? "..." : "↻"}
           </button>
 
-          {/* Top-Right Profile Section */}
           <div className="relative" ref={profileMenuRef}>
             <button
               type="button"
@@ -874,7 +865,6 @@ export default function LerwaDeliveryApp() {
               </div>
             </button>
 
-            {/* TODAY ONLY COD & DELIVERED (Resets to ₹0 at 12:00 AM) */}
             <div
               onClick={() => {
                 setActiveTab("delivered");
@@ -904,7 +894,6 @@ export default function LerwaDeliveryApp() {
           </div>
         </div>
 
-        {/* COD Section Header + History Toggle (Visible when 4th card is clicked) */}
         {activeTab === "delivered" && (
           <div className="bg-white border border-emerald-300 rounded-2xl p-3.5 shadow-xs space-y-3">
             <div className="flex items-center justify-between gap-2">
