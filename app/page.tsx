@@ -965,7 +965,7 @@ export default function LerwaDeliveryApp() {
                             : "bg-emerald-100 text-emerald-800"
                         }`}
                       >
-                        {isCod ? `{activeTab === "delivered" && formatOrderDate(o) ? formatOrderDate(o) + " | COD \u20B9" : "COD \u20B9"}${amount}` : `PAID ₹${amount}`}
+                        {isCod ? `${activeTab === "delivered" && formatOrderDate(o) ? formatOrderDate(o) + " | COD \u20B9" : "COD \u20B9"}${amount}` : `PAID ₹${amount}`}
                       </span>
                     )}
                   </div>
