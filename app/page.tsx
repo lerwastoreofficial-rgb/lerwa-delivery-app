@@ -11,6 +11,16 @@ export default function LerwaDeliveryApp() {
   const [loginError, setLoginError] = useState("");
   const [lang, setLang] = useState<"hi" | "en">("hi");
 
+  const [logoError, setLogoError] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [showChangePwd, setShowChangePwd] = useState(false);
+  const [oldPwd, setOldPwd] = useState("");
+  const [newPwd, setNewPwd] = useState("");
+  const [confirmPwd, setConfirmPwd] = useState("");
+  const [pwdLoading, setPwdLoading] = useState(false);
+  const [pwdFeedback, setPwdFeedback] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+
   const [orders, setOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [activeTab, setActiveTab] = useState<"pickup" | "out" | "return_exchange" | "delivered">("pickup");
@@ -33,6 +43,18 @@ export default function LerwaDeliveryApp() {
   useEffect(() => {
     if (partner) fetchOrders();
   }, [partner]);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
+    };
+    if (profileOpen) {
+      document.addEventListener("mousedown", handleClickOutside);
+    }
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [profileOpen]);
 
   const fetchOrders = async () => {
     setLoadingOrders(true);
@@ -85,7 +107,79 @@ export default function LerwaDeliveryApp() {
 
   const handleLogout = () => {
     localStorage.removeItem("lerwa_delivery_partner");
+    setProfileOpen(false);
+    setShowChangePwd(false);
     setPartner(null);
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdFeedback(null);
+
+    if (!oldPwd.trim() || !newPwd.trim() || !confirmPwd.trim()) {
+      setPwdFeedback({
+        type: "err",
+        msg: lang === "hi" ? "कृपया तीनों बॉक्स भरें।" : "Please fill all three fields.",
+      });
+      return;
+    }
+
+    if (oldPwd.trim() !== String(partner?.password || "").trim()) {
+      setPwdFeedback({
+        type: "err",
+        msg: lang === "hi" ? "पुराना पासवर्ड गलत है!" : "Old password is incorrect!",
+      });
+      return;
+    }
+
+    if (newPwd.trim().length < 4) {
+      setPwdFeedback({
+        type: "err",
+        msg:
+          lang === "hi"
+            ? "नया पासवर्ड कम से कम 4 अक्षरों का रखें।"
+            : "New password must be at least 4 characters.",
+      });
+      return;
+    }
+
+    if (newPwd.trim() !== confirmPwd.trim()) {
+      setPwdFeedback({
+        type: "err",
+        msg:
+          lang === "hi"
+            ? "दोनों नए पासवर्ड आपस में मेल नहीं खा रहे!"
+            : "New passwords do not match!",
+      });
+      return;
+    }
+
+    setPwdLoading(true);
+    const { error } = await supabase
+      .from("delivery_partners")
+      .update({ password: newPwd.trim() })
+      .eq("id", partner.id);
+
+    setPwdLoading(false);
+
+    if (error) {
+      setPwdFeedback({ type: "err", msg: error.message });
+      return;
+    }
+
+    const updatedPartner = { ...partner, password: newPwd.trim() };
+    localStorage.setItem("lerwa_delivery_partner", JSON.stringify(updatedPartner));
+    setPartner(updatedPartner);
+    setOldPwd("");
+    setNewPwd("");
+    setConfirmPwd("");
+    setPwdFeedback({
+      type: "ok",
+      msg:
+        lang === "hi"
+          ? "✅ पासवर्ड सफलतापूर्वक बदल दिया गया है!"
+          : "✅ Password changed successfully!",
+    });
   };
 
   const getBucket = (statusRaw: string) => {
@@ -283,9 +377,18 @@ export default function LerwaDeliveryApp() {
           </div>
 
           <div className="text-center space-y-1">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500 text-white font-black text-xl flex items-center justify-center shadow-md">
-              LS
-            </div>
+            {!logoError ? (
+              <img
+                src="/logo.png"
+                alt="Lerwa Store Logo"
+                onError={() => setLogoError(true)}
+                className="w-16 h-16 mx-auto rounded-2xl object-contain bg-white border border-slate-200 p-1 shadow-md"
+              />
+            ) : (
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500 text-white font-black text-xl flex items-center justify-center shadow-md">
+                LS
+              </div>
+            )}
             <h1 className="text-xl font-black tracking-tight text-slate-900 pt-2">
               LERWA STORE
             </h1>
@@ -375,9 +478,18 @@ export default function LerwaDeliveryApp() {
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between shadow-xs">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-full bg-amber-500 text-white font-black text-sm flex items-center justify-center">
-            LS
-          </div>
+          {!logoError ? (
+            <img
+              src="/logo.png"
+              alt="Lerwa Store Logo"
+              onError={() => setLogoError(true)}
+              className="w-9 h-9 rounded-full object-contain bg-white border border-slate-200 p-0.5"
+            />
+          ) : (
+            <div className="w-9 h-9 rounded-full bg-amber-500 text-white font-black text-sm flex items-center justify-center">
+              LS
+            </div>
+          )}
           <div>
             <div className="font-black text-sm text-slate-900 leading-tight">
               LERWA STORE
@@ -401,12 +513,127 @@ export default function LerwaDeliveryApp() {
           >
             {loadingOrders ? "..." : "↻"}
           </button>
-          <button
-            onClick={handleLogout}
-            className="px-2.5 py-1.5 rounded-full bg-slate-900 text-white text-xs font-bold cursor-pointer"
-          >
-            {lang === "hi" ? "बाहर" : "Exit"}
-          </button>
+
+          {/* Top-Right Profile Section */}
+          <div className="relative" ref={profileMenuRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setProfileOpen(!profileOpen);
+                setPwdFeedback(null);
+              }}
+              className="flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full bg-slate-900 text-white text-xs font-bold cursor-pointer shadow-xs"
+            >
+              <span className="w-6 h-6 rounded-full bg-amber-500 text-white font-black text-[11px] flex items-center justify-center uppercase">
+                {String(partner?.name || "P").charAt(0)}
+              </span>
+              <span>{lang === "hi" ? "प्रोफ़ाइल" : "Profile"}</span>
+            </button>
+
+            {profileOpen && (
+              <div className="absolute right-0 mt-2 w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 z-50 space-y-3">
+                {/* Partner Info */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+                      {lang === "hi" ? "डिलीवरी बॉय" : "DELIVERY BOY"}
+                    </span>
+                    <span className="text-[10px] font-mono font-bold text-slate-500">
+                      ID: #{String(partner?.partner_code || partner?.id || "").slice(0, 8)}
+                    </span>
+                  </div>
+                  <div className="font-black text-sm text-slate-900 pt-1">
+                    {partner?.name || "Delivery Partner"}
+                  </div>
+                  <div className="text-xs font-bold text-slate-600">
+                    📱 {partner?.phone || "-"}
+                  </div>
+                </div>
+
+                {/* Change Password Toggle & Form */}
+                <div className="border-t border-slate-100 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowChangePwd(!showChangePwd);
+                      setPwdFeedback(null);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer transition"
+                  >
+                    <span>
+                      🔑 {lang === "hi" ? "पासवर्ड बदलें (Change Password)" : "Change Password"}
+                    </span>
+                    <span>{showChangePwd ? "▲" : "▼"}</span>
+                  </button>
+
+                  {showChangePwd && (
+                    <form onSubmit={handleChangePassword} className="mt-2.5 space-y-2">
+                      <input
+                        type="password"
+                        value={oldPwd}
+                        onChange={(e) => setOldPwd(e.target.value)}
+                        placeholder={lang === "hi" ? "पुराना पासवर्ड (Old Password)" : "Old Password"}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-semibold focus:outline-none focus:border-amber-500"
+                      />
+                      <input
+                        type="password"
+                        value={newPwd}
+                        onChange={(e) => setNewPwd(e.target.value)}
+                        placeholder={lang === "hi" ? "नया पासवर्ड (New Password)" : "New Password"}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-semibold focus:outline-none focus:border-amber-500"
+                      />
+                      <input
+                        type="password"
+                        value={confirmPwd}
+                        onChange={(e) => setConfirmPwd(e.target.value)}
+                        placeholder={
+                          lang === "hi"
+                            ? "नया पासवर्ड दोबारा डालें (Re-enter)"
+                            : "Re-enter New Password"
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-semibold focus:outline-none focus:border-amber-500"
+                      />
+
+                      {pwdFeedback && (
+                        <div
+                          className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg ${
+                            pwdFeedback.type === "ok"
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : "bg-red-50 text-red-700 border border-red-200"
+                          }`}
+                        >
+                          {pwdFeedback.msg}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={pwdLoading}
+                        className="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black cursor-pointer shadow-xs"
+                      >
+                        {pwdLoading
+                          ? lang === "hi"
+                            ? "सेव हो रहा है..."
+                            : "Updating..."
+                          : lang === "hi"
+                          ? "Confirm करें"
+                          : "Confirm"}
+                      </button>
+                    </form>
+                  )}
+                </div>
+
+                {/* Logout Button */}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black cursor-pointer transition shadow-xs"
+                >
+                  🚪 {lang === "hi" ? "लॉगआउट करें (Logout)" : "Logout"}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -588,7 +815,7 @@ export default function LerwaDeliveryApp() {
                           #{String(o.id).slice(0, 8)}
                         </span>
                         <span className="text-[10px] font-bold text-slate-400">
-                          • Lerwa Fashion
+                          - Lerwa Fashion
                         </span>
                       </div>
                       <h3 className="font-black text-sm text-slate-900 mt-0.5">
