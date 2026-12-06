@@ -35,7 +35,7 @@ export default function LerwaDeliveryApp() {
     const n = new Date();
     return n.getFullYear() + "-" + String(n.getMonth() + 1).padStart(2, "0") + "-" + String(n.getDate()).padStart(2, "0");
   };
-  const [todayKey, setTodayKey] = useState(getTodayStr);
+  const [todayKey, setTodayKey] = useState("");
   const getOrderDay = (o: any) => {
     const r = o.delivered_at || o.updated_at || o.created_at;
     if (!r) return "";
@@ -82,6 +82,7 @@ export default function LerwaDeliveryApp() {
 
   useEffect(() => {
     if (partner) fetchOrders();
+    setTodayKey(getTodayStr());
     const t = setInterval(() => {
       const l = getTodayStr();
       setTodayKey((p) => {
