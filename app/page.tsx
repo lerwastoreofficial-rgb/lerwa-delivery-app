@@ -25,8 +25,8 @@ export default function LerwaDeliveryApp() {
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [activeTab, setActiveTab] = useState<"pickup" | "out" | "return_exchange" | "delivered">("pickup");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const [todayIds, setTodayIds] = useState<string[]>([]);
-  const [showCodHistory, setShowCodHistory] = useState(false);
+const [todayIds, setTodayIds] = useState<string[]>([]);
+const [showCodHistory, setShowCodHistory] = useState(false);
 
   const [scanInput, setScanInput] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -200,7 +200,7 @@ export default function LerwaDeliveryApp() {
 
   const updateOrderStatus = async (orderId: string, newStatus: string) => {
     setUpdatingId(orderId);
-    if (newStatus === "delivered") { setTodayIds((p) => [...p, orderId]); }
+if(newStatus==="delivered"){setTodayIds((p)=>[...p,orderId]);}
     const { error } = await supabase
       .from("orders")
       .update({
@@ -460,8 +460,8 @@ export default function LerwaDeliveryApp() {
   const outOrders = orders.filter((o) => getBucket(o.status) === "out");
   const returnExchangeOrders = orders.filter((o) => getBucket(o.status) === "return_exchange");
   const allDelivered = orders.filter((o) => getBucket(o.status) === "delivered");
-  const deliveredOrders = allDelivered.filter((o) => todayIds.includes(o.id));
-  const pastDeliveredOrders = allDelivered.filter((o) => !todayIds.includes(o.id));
+const deliveredOrders = allDelivered.filter((o) => todayIds.includes(o.id));
+const pastDeliveredOrders = allDelivered.filter((o) => !todayIds.includes(o.id));
 
   const codCollected = deliveredOrders.reduce((sum, o) => {
     const s = String(o.status || "").toLowerCase();
@@ -786,27 +786,14 @@ export default function LerwaDeliveryApp() {
                 </span>
               </div>
               <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
-                {lang === "hi" ? "आज का डिलीवर व COD" : "DELIVERED & COD"}
+                {lang === "hi" ? "डिलीवर व COD हिसाब" : "DELIVERED & COD"}
               </div>
             </button>
           </div>
         </div>
 
-        {activeTab === "delivered" && (
-        <div className="bg-white border border-emerald-300 rounded-2xl p-3 flex items-center justify-between">
-          <span className="text-xs font-black text-slate-800">
-            {showCodHistory ? "📜 Past COD History" : "💰 Today COD"}
-          </span>
-          <button
-            type="button"
-            onClick={() => setShowCodHistory(!showCodHistory)}
-            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-black cursor-pointer"
-          >
-            {showCodHistory ? "← Today (₹0)" : "📜 History (" + pastDeliveredOrders.length + ")"}
-          </button>
-        </div>
-      )}
-      <div className="space-y-3 pt-1">
+        {activeTab==="delivered"&&(<div className="bg-white border border-emerald-300 rounded-2xl p-3 flex items-center justify-between"><span className="text-xs font-black text-slate-800">{showCodHistory?"?? Past COD History":"?? Today COD (?0)"}</span><button type="button" onClick={()=>setShowCodHistory(!showCodHistory)} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-black cursor-pointer">{showCodHistory?"? Today (?0)":"?? History ("+pastDeliveredOrders.length+")"}</button></div>)}
+<div className="space-y-3 pt-1">
           {visibleOrders.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 font-semibold">
               {lang === "hi"
