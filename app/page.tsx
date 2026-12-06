@@ -26,10 +26,30 @@ export default function LerwaDeliveryApp() {
   const [activeTab, setActiveTab] = useState<"pickup" | "out" | "return_exchange" | "delivered">("pickup");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
+  const [showCodHistory, setShowCodHistory] = useState(false);
+  const [historyDate, setHistoryDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return d.toLocaleDateString("en-CA");
+  });
+
   const [scanInput, setScanInput] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanFeedback, setScanFeedback] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
   const scannerRef = useRef<any>(null);
+
+  const getLocalDateKey = (dateInput?: string | Date | null) => {
+    const d = dateInput ? new Date(dateInput) : new Date();
+    if (isNaN(d.getTime())) return new Date().toLocaleDateString("en-CA");
+    return d.toLocaleDateString("en-CA"); // YYYY-MM-DD in local time
+  };
+
+  const todayKey = getLocalDateKey(new Date());
+
+  const getOrderDateKey = (order: any) => {
+    const rawDate = order.delivered_at || order.updated_at || order.created_at;
+    return getLocalDateKey(rawDate);
+  };
 
   useEffect(() => {
     const saved = localStorage.getItem("lerwa_delivery_partner");
@@ -198,12 +218,14 @@ export default function LerwaDeliveryApp() {
 
   const updateOrderStatus = async (orderId: string, newStatus: string) => {
     setUpdatingId(orderId);
+    const nowIso = new Date().toISOString();
     const { error } = await supabase
       .from("orders")
       .update({
         status: newStatus,
         delivery_partner_id: partner?.id || null,
         delivery_partner_name: partner?.name || "",
+        updated_at: nowIso,
       })
       .eq("id", orderId);
 
@@ -242,6 +264,7 @@ export default function LerwaDeliveryApp() {
     if (bucket === "pickup") {
       await updateOrderStatus(matched.id, "out_for_delivery");
       setActiveTab("out");
+      setShowCodHistory(false);
       setScanFeedback({
         type: "ok",
         msg:
@@ -252,6 +275,7 @@ export default function LerwaDeliveryApp() {
     } else if (bucket === "out") {
       await updateOrderStatus(matched.id, "delivered");
       setActiveTab("delivered");
+      setShowCodHistory(false);
       setScanFeedback({
         type: "ok",
         msg:
@@ -263,6 +287,7 @@ export default function LerwaDeliveryApp() {
       if (s === "picked_up_return") {
         await updateOrderStatus(matched.id, "returned_to_shop");
         setActiveTab("delivered");
+        setShowCodHistory(false);
         setScanFeedback({
           type: "ok",
           msg:
@@ -273,6 +298,7 @@ export default function LerwaDeliveryApp() {
       } else {
         await updateOrderStatus(matched.id, "picked_up_return");
         setActiveTab("return_exchange");
+        setShowCodHistory(false);
         setScanFeedback({
           type: "ok",
           msg:
@@ -456,14 +482,28 @@ export default function LerwaDeliveryApp() {
   const pickupOrders = orders.filter((o) => getBucket(o.status) === "pickup");
   const outOrders = orders.filter((o) => getBucket(o.status) === "out");
   const returnExchangeOrders = orders.filter((o) => getBucket(o.status) === "return_exchange");
-  const deliveredOrders = orders.filter((o) => getBucket(o.status) === "delivered");
+  const allDeliveredOrders = orders.filter((o) => getBucket(o.status) === "delivered");
 
-  const codCollected = deliveredOrders.reduce((sum, o) => {
-    const s = String(o.status || "").toLowerCase();
-    if (s === "returned_to_shop") return sum;
-    const isCod = !o.payment_method || String(o.payment_method).toLowerCase().includes("cod");
-    return isCod ? sum + Number(o.total_amount || o.price || 0) : sum;
-  }, 0);
+  // केवल आज (Current Date) के डिलीवर ऑर्डर्स और आज का COD कैश
+  const todayDeliveredOrders = allDeliveredOrders.filter(
+    (o) => getOrderDateKey(o) === todayKey
+  );
+
+  const calcCodSum = (list: any[]) =>
+    list.reduce((sum, o) => {
+      const s = String(o.status || "").toLowerCase();
+      if (s === "returned_to_shop") return sum;
+      const isCod = !o.payment_method || String(o.payment_method).toLowerCase().includes("cod");
+      return isCod ? sum + Number(o.total_amount || o.price || 0) : sum;
+    }, 0);
+
+  const todayCodCollected = calcCodSum(todayDeliveredOrders);
+
+  // History फ़िल्टर के अनुसार पिछले ऑर्डर्स
+  const historyFilteredOrders = historyDate
+    ? allDeliveredOrders.filter((o) => getOrderDateKey(o) === historyDate)
+    : allDeliveredOrders;
+  const historyCodTotal = calcCodSum(historyFilteredOrders);
 
   const visibleOrders =
     activeTab === "pickup"
@@ -472,7 +512,9 @@ export default function LerwaDeliveryApp() {
       ? outOrders
       : activeTab === "return_exchange"
       ? returnExchangeOrders
-      : deliveredOrders;
+      : showCodHistory
+      ? historyFilteredOrders
+      : todayDeliveredOrders;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
@@ -532,7 +574,6 @@ export default function LerwaDeliveryApp() {
 
             {profileOpen && (
               <div className="absolute right-0 mt-2 w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 z-50 space-y-3">
-                {/* Partner Info */}
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
@@ -550,7 +591,6 @@ export default function LerwaDeliveryApp() {
                   </div>
                 </div>
 
-                {/* Change Password Toggle & Form */}
                 <div className="border-t border-slate-100 pt-2">
                   <button
                     type="button"
@@ -623,7 +663,6 @@ export default function LerwaDeliveryApp() {
                   )}
                 </div>
 
-                {/* Logout Button */}
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -721,7 +760,10 @@ export default function LerwaDeliveryApp() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <button
-              onClick={() => setActiveTab("pickup")}
+              onClick={() => {
+                setActiveTab("pickup");
+                setShowCodHistory(false);
+              }}
               className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
                 activeTab === "pickup"
                   ? "bg-amber-100 border-amber-400 shadow-xs"
@@ -735,7 +777,10 @@ export default function LerwaDeliveryApp() {
             </button>
 
             <button
-              onClick={() => setActiveTab("out")}
+              onClick={() => {
+                setActiveTab("out");
+                setShowCodHistory(false);
+              }}
               className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
                 activeTab === "out"
                   ? "bg-sky-100 border-sky-400 shadow-xs"
@@ -749,7 +794,10 @@ export default function LerwaDeliveryApp() {
             </button>
 
             <button
-              onClick={() => setActiveTab("return_exchange")}
+              onClick={() => {
+                setActiveTab("return_exchange");
+                setShowCodHistory(false);
+              }}
               className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
                 activeTab === "return_exchange"
                   ? "bg-rose-100 border-rose-400 shadow-xs"
@@ -764,33 +812,106 @@ export default function LerwaDeliveryApp() {
               </div>
             </button>
 
-            <button
-              onClick={() => setActiveTab("delivered")}
-              className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
+            {/* Current Date COD Collected + History Option */}
+            <div
+              onClick={() => {
+                setActiveTab("delivered");
+                setShowCodHistory(false);
+              }}
+              className={`p-3.5 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between ${
                 activeTab === "delivered"
                   ? "bg-emerald-100 border-emerald-400 shadow-xs"
                   : "bg-emerald-50/60 border-emerald-200"
               }`}
             >
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-black text-slate-900">
-                  {deliveredOrders.length}
-                </span>
-                <span className="text-xs font-black text-emerald-800">
-                  ₹{codCollected}
-                </span>
+              <div>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-2xl font-black text-slate-900">
+                    {todayDeliveredOrders.length}
+                  </span>
+                  <span className="text-xs font-black text-emerald-800">
+                    ₹{todayCodCollected}
+                  </span>
+                </div>
+                <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
+                  {lang === "hi" ? "आज का COD कैश" : "TODAY'S COD"}
+                </div>
               </div>
-              <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
-                {lang === "hi" ? "डिलीवर व COD हिसाब" : "DELIVERED & COD"}
-              </div>
-            </button>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveTab("delivered");
+                  setShowCodHistory((prev) => !prev);
+                }}
+                className={`mt-2 w-full py-1 px-2 rounded-lg text-[10px] font-black transition cursor-pointer ${
+                  showCodHistory
+                    ? "bg-slate-900 text-white"
+                    : "bg-white/90 hover:bg-white text-emerald-900 border border-emerald-300"
+                }`}
+              >
+                {showCodHistory
+                  ? lang === "hi"
+                    ? "← आज का हिसाब देखें"
+                    : "← Back to Today"
+                  : lang === "hi"
+                  ? "📜 History (पिछला हिसाब)"
+                  : "📜 Payment History"}
+              </button>
+            </div>
           </div>
         </div>
+
+        {/* Date Filter Bar when COD History is Active */}
+        {activeTab === "delivered" && showCodHistory && (
+          <div className="bg-white border border-emerald-300 rounded-2xl p-3.5 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-slate-900">
+                {lang === "hi"
+                  ? "📅 पिछला COD पेमेंट हिस्ट्री"
+                  : "📅 Past COD Payment History"}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">
+                {lang === "hi" ? "कुल COD:" : "Total COD:"} ₹{historyCodTotal}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={historyDate}
+                max={todayKey}
+                onChange={(e) => setHistoryDate(e.target.value)}
+                className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={() => setHistoryDate("")}
+                className={`px-3 py-2 rounded-xl text-xs font-black cursor-pointer border ${
+                  historyDate === ""
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-slate-100 text-slate-700 border-slate-200"
+                }`}
+              >
+                {lang === "hi" ? "सभी तारीख़" : "All Dates"}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="space-y-3 pt-1">
           {visibleOrders.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 font-semibold">
-              {lang === "hi"
+              {activeTab === "delivered" && showCodHistory
+                ? lang === "hi"
+                  ? "चुनी गई तारीख़ में कोई डिलीवरी या COD रिकॉर्ड नहीं मिला।"
+                  : "No delivered orders found for the selected date."
+                : activeTab === "delivered"
+                ? lang === "hi"
+                  ? "आज अभी तक कोई ऑर्डर डिलीवर नहीं हुआ है।"
+                  : "No orders delivered today yet."
+                : lang === "hi"
                 ? "इस सेक्शन में अभी कोई ऑर्डर नहीं है।"
                 : "No orders in this section right now."}
             </div>
@@ -822,7 +943,7 @@ export default function LerwaDeliveryApp() {
                         {o.product_name || o.title || "Garment Order"}
                       </h3>
                       <div className="text-xs text-slate-500 font-semibold">
-                        Qty: {o.quantity || 1}
+                        Qty: {o.quantity || 1} • {getOrderDateKey(o)}
                       </div>
                     </div>
 
