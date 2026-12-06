@@ -26,29 +26,41 @@ export default function LerwaDeliveryApp() {
   const [activeTab, setActiveTab] = useState<"pickup" | "out" | "return_exchange" | "delivered">("pickup");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
+  // Local map of orderId -> YYYY-MM-DD when marked delivered on this device
+  const [deliveredDateMap, setDeliveredDateMap] = useState<Record<string, string>>({});
+
+  // Live current date key (auto-updates at midnight 12:00 AM)
+  const getTodayStr = () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  };
+
+  const [todayKey, setTodayKey] = useState<string>(getTodayStr);
   const [showCodHistory, setShowCodHistory] = useState(false);
-  const [historyDate, setHistoryDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return d.toLocaleDateString("en-CA");
-  });
+  const [historyDate, setHistoryDate] = useState<string>("");
 
   const [scanInput, setScanInput] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanFeedback, setScanFeedback] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
   const scannerRef = useRef<any>(null);
 
-  const getLocalDateKey = (dateInput?: string | Date | null) => {
-    const d = dateInput ? new Date(dateInput) : new Date();
-    if (isNaN(d.getTime())) return new Date().toLocaleDateString("en-CA");
-    return d.toLocaleDateString("en-CA"); // YYYY-MM-DD in local time
+  const toLocalYMD = (raw?: string | Date | null) => {
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) return "";
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
   };
 
-  const todayKey = getLocalDateKey(new Date());
-
-  const getOrderDateKey = (order: any) => {
-    const rawDate = order.delivered_at || order.updated_at || order.created_at;
-    return getLocalDateKey(rawDate);
+  const getOrderDeliveredDay = (order: any) => {
+    if (deliveredDateMap[order.id]) return deliveredDateMap[order.id];
+    const raw = order.delivered_at || order.updated_at || order.created_at;
+    return toLocalYMD(raw);
   };
 
   useEffect(() => {
@@ -58,6 +70,21 @@ export default function LerwaDeliveryApp() {
         setPartner(JSON.parse(saved));
       } catch {}
     }
+    const savedDates = localStorage.getItem("lerwa_delivered_dates");
+    if (savedDates) {
+      try {
+        setDeliveredDateMap(JSON.parse(savedDates));
+      } catch {}
+    }
+  }, []);
+
+  // Auto-reset at midnight (12:00 AM)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const latest = getTodayStr();
+      setTodayKey((prev) => (prev !== latest ? latest : prev));
+    }, 15000);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -219,19 +246,41 @@ export default function LerwaDeliveryApp() {
   const updateOrderStatus = async (orderId: string, newStatus: string) => {
     setUpdatingId(orderId);
     const nowIso = new Date().toISOString();
+    const currentDay = getTodayStr();
+
+    if (newStatus === "delivered" || newStatus === "returned_to_shop") {
+      const nextMap = { ...deliveredDateMap, [orderId]: currentDay };
+      setDeliveredDateMap(nextMap);
+      localStorage.setItem("lerwa_delivered_dates", JSON.stringify(nextMap));
+    }
+
+    // Try updating with delivered_at & updated_at, fallback cleanly if columns don't exist
     const { error } = await supabase
       .from("orders")
       .update({
         status: newStatus,
         delivery_partner_id: partner?.id || null,
         delivery_partner_name: partner?.name || "",
+        delivered_at: newStatus === "delivered" ? nowIso : undefined,
         updated_at: nowIso,
       })
       .eq("id", orderId);
 
     if (error) {
-      await supabase.from("orders").update({ status: newStatus }).eq("id", orderId);
+      const { error: err2 } = await supabase
+        .from("orders")
+        .update({
+          status: newStatus,
+          delivery_partner_id: partner?.id || null,
+          delivery_partner_name: partner?.name || "",
+        })
+        .eq("id", orderId);
+
+      if (err2) {
+        await supabase.from("orders").update({ status: newStatus }).eq("id", orderId);
+      }
     }
+
     setUpdatingId(null);
     await fetchOrders();
   };
@@ -482,11 +531,24 @@ export default function LerwaDeliveryApp() {
   const pickupOrders = orders.filter((o) => getBucket(o.status) === "pickup");
   const outOrders = orders.filter((o) => getBucket(o.status) === "out");
   const returnExchangeOrders = orders.filter((o) => getBucket(o.status) === "return_exchange");
-  const allDeliveredOrders = orders.filter((o) => getBucket(o.status) === "delivered");
 
-  // केवल आज (Current Date) के डिलीवर ऑर्डर्स और आज का COD कैश
-  const todayDeliveredOrders = allDeliveredOrders.filter(
-    (o) => getOrderDateKey(o) === todayKey
+  // इस डिलीवरी बॉय से जुड़े डिलीवर ऑर्डर्स (या बिना partner_id वाले पुराने ऑर्डर्स)
+  const myDeliveredOrders = orders.filter((o) => {
+    if (getBucket(o.status) !== "delivered") return false;
+    if (o.delivery_partner_id && partner?.id) {
+      return String(o.delivery_partner_id) === String(partner.id);
+    }
+    return true;
+  });
+
+  // 1. केवल आज (Current Date: todayKey) का COD और डिलीवर
+  const todayDeliveredOrders = myDeliveredOrders.filter(
+    (o) => getOrderDeliveredDay(o) === todayKey
+  );
+
+  // 2. आज से पहले (Past Dates < todayKey) का सारा COD और डिलीवर (केवल History में दिखेगा)
+  const pastDeliveredOrders = myDeliveredOrders.filter(
+    (o) => getOrderDeliveredDay(o) !== todayKey
   );
 
   const calcCodSum = (list: any[]) =>
@@ -499,10 +561,10 @@ export default function LerwaDeliveryApp() {
 
   const todayCodCollected = calcCodSum(todayDeliveredOrders);
 
-  // History फ़िल्टर के अनुसार पिछले ऑर्डर्स
+  // History सेक्शन के अंदर चुनी गई तारीख़ (या आज से पहले के सभी दिन)
   const historyFilteredOrders = historyDate
-    ? allDeliveredOrders.filter((o) => getOrderDateKey(o) === historyDate)
-    : allDeliveredOrders;
+    ? pastDeliveredOrders.filter((o) => getOrderDeliveredDay(o) === historyDate)
+    : pastDeliveredOrders;
   const historyCodTotal = calcCodSum(historyFilteredOrders);
 
   const visibleOrders =
@@ -812,91 +874,98 @@ export default function LerwaDeliveryApp() {
               </div>
             </button>
 
-            {/* Current Date COD Collected + History Option */}
+            {/* TODAY ONLY COD & DELIVERED (Resets to ₹0 at 12:00 AM) */}
             <div
               onClick={() => {
                 setActiveTab("delivered");
                 setShowCodHistory(false);
               }}
-              className={`p-3.5 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between ${
-                activeTab === "delivered"
+              className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === "delivered" && !showCodHistory
                   ? "bg-emerald-100 border-emerald-400 shadow-xs"
                   : "bg-emerald-50/60 border-emerald-200"
               }`}
             >
+              <div className="flex items-baseline justify-between">
+                <span className="text-2xl font-black text-slate-900">
+                  {todayDeliveredOrders.length}
+                </span>
+                <span className="text-xs font-black text-emerald-800">
+                  ₹{todayCodCollected}
+                </span>
+              </div>
+              <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
+                {lang === "hi" ? "आज का डिलीवर व COD" : "TODAY DELIVERED & COD"}
+              </div>
+              <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                📅 {todayKey}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* COD Section Header + History Toggle (Visible when 4th card is clicked) */}
+        {activeTab === "delivered" && (
+          <div className="bg-white border border-emerald-300 rounded-2xl p-3.5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="flex items-baseline justify-between">
-                  <span className="text-2xl font-black text-slate-900">
-                    {todayDeliveredOrders.length}
-                  </span>
-                  <span className="text-xs font-black text-emerald-800">
-                    ₹{todayCodCollected}
-                  </span>
+                <div className="text-xs font-black text-slate-900">
+                  {showCodHistory
+                    ? lang === "hi"
+                      ? "📜 पिछला COD व डिलीवरी हिस्ट्री"
+                      : "📜 Past COD & Delivery History"
+                    : lang === "hi"
+                    ? `💰 आज का COD कैश (${todayKey})`
+                    : `💰 Today's COD Cash (${todayKey})`}
                 </div>
-                <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
-                  {lang === "hi" ? "आज का COD कैश" : "TODAY'S COD"}
+                <div className="text-[11px] font-bold text-emerald-700">
+                  {showCodHistory
+                    ? `${lang === "hi" ? "कुल पिछला COD:" : "Past COD Total:"} ₹${historyCodTotal} (${historyFilteredOrders.length})`
+                    : `${lang === "hi" ? "आज कलेक्टेड:" : "Collected Today:"} ₹${todayCodCollected} (${todayDeliveredOrders.length})`}
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setActiveTab("delivered");
-                  setShowCodHistory((prev) => !prev);
-                }}
-                className={`mt-2 w-full py-1 px-2 rounded-lg text-[10px] font-black transition cursor-pointer ${
+                onClick={() => setShowCodHistory((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer transition ${
                   showCodHistory
-                    ? "bg-slate-900 text-white"
-                    : "bg-white/90 hover:bg-white text-emerald-900 border border-emerald-300"
+                    ? "bg-emerald-600 text-white"
+                    : "bg-slate-900 text-white"
                 }`}
               >
                 {showCodHistory
                   ? lang === "hi"
-                    ? "← आज का हिसाब देखें"
-                    : "← Back to Today"
+                    ? "← आज का COD देखें"
+                    : "← Today's COD"
                   : lang === "hi"
-                  ? "📜 History (पिछला हिसाब)"
-                  : "📜 Payment History"}
+                  ? `📜 History (${pastDeliveredOrders.length})`
+                  : `📜 History (${pastDeliveredOrders.length})`}
               </button>
             </div>
-          </div>
-        </div>
 
-        {/* Date Filter Bar when COD History is Active */}
-        {activeTab === "delivered" && showCodHistory && (
-          <div className="bg-white border border-emerald-300 rounded-2xl p-3.5 shadow-xs space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-slate-900">
-                {lang === "hi"
-                  ? "📅 पिछला COD पेमेंट हिस्ट्री"
-                  : "📅 Past COD Payment History"}
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">
-                {lang === "hi" ? "कुल COD:" : "Total COD:"} ₹{historyCodTotal}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                type="date"
-                value={historyDate}
-                max={todayKey}
-                onChange={(e) => setHistoryDate(e.target.value)}
-                className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
-              />
-              <button
-                type="button"
-                onClick={() => setHistoryDate("")}
-                className={`px-3 py-2 rounded-xl text-xs font-black cursor-pointer border ${
-                  historyDate === ""
-                    ? "bg-slate-900 text-white border-slate-900"
-                    : "bg-slate-100 text-slate-700 border-slate-200"
-                }`}
-              >
-                {lang === "hi" ? "सभी तारीख़" : "All Dates"}
-              </button>
-            </div>
+            {showCodHistory && (
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                <input
+                  type="date"
+                  value={historyDate}
+                  max={todayKey}
+                  onChange={(e) => setHistoryDate(e.target.value)}
+                  className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setHistoryDate("")}
+                  className={`px-3 py-2 rounded-xl text-xs font-black cursor-pointer border ${
+                    historyDate === ""
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : "bg-slate-100 text-slate-700 border-slate-200"
+                  }`}
+                >
+                  {lang === "hi" ? "सभी पिछला" : "All Past"}
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -905,12 +974,12 @@ export default function LerwaDeliveryApp() {
             <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 font-semibold">
               {activeTab === "delivered" && showCodHistory
                 ? lang === "hi"
-                  ? "चुनी गई तारीख़ में कोई डिलीवरी या COD रिकॉर्ड नहीं मिला।"
-                  : "No delivered orders found for the selected date."
+                  ? "आज से पहले का कोई पुराना COD रिकॉर्ड नहीं मिला।"
+                  : "No past COD records found before today."
                 : activeTab === "delivered"
                 ? lang === "hi"
-                  ? "आज अभी तक कोई ऑर्डर डिलीवर नहीं हुआ है।"
-                  : "No orders delivered today yet."
+                  ? "आज अभी तक कोई डिलीवरी नहीं हुई है (आज का COD: ₹0)।"
+                  : "No deliveries completed today yet (Today's COD: ₹0)."
                 : lang === "hi"
                 ? "इस सेक्शन में अभी कोई ऑर्डर नहीं है।"
                 : "No orders in this section right now."}
@@ -943,7 +1012,7 @@ export default function LerwaDeliveryApp() {
                         {o.product_name || o.title || "Garment Order"}
                       </h3>
                       <div className="text-xs text-slate-500 font-semibold">
-                        Qty: {o.quantity || 1} • {getOrderDateKey(o)}
+                        Qty: {o.quantity || 1} • {getOrderDeliveredDay(o)}
                       </div>
                     </div>
 
