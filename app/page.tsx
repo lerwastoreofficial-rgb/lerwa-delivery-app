@@ -26,7 +26,7 @@ export default function LerwaDeliveryApp() {
   const [activeTab, setActiveTab] = useState<"pickup" | "out" | "return_exchange" | "delivered">("pickup");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [todayIds, setTodayIds] = useState<string[]>([]);
-  const [showCodHistory, setShowCodHistory] = useState(false);
+  const [codFilter, setCodFilter] = useState<"today" | "7days" | "date">("today");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const getTodayStr = () => {
@@ -40,7 +40,21 @@ export default function LerwaDeliveryApp() {
     const d = new Date(r);
     return isNaN(d.getTime()) ? "" : d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   };
-  const matchRange = (o: any) => {
+  const formatOrderDate = (o: any) => {
+    const r = o.delivered_at || o.updated_at || o.created_at;
+    if (!r) return "Date N/A";
+    const d = new Date(r);
+    return isNaN(d.getTime()) ? "Date N/A" : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  };
+  const isWithin7Days = (o: any) => {
+    const dStr = getOrderDay(o);
+    if (!dStr) return false;
+    const d = new Date(dStr + "T00:00:00");
+    const now = new Date(todayKey + "T00:00:00");
+    const diff = (now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24);
+    return diff >= 0 && diff <= 7;
+  };
+  const matchDateRange = (o: any) => {
     const d = getOrderDay(o);
     if (!fromDate && !toDate) return true;
     const a = fromDate || toDate;
@@ -491,7 +505,10 @@ export default function LerwaDeliveryApp() {
   const returnExchangeOrders = orders.filter((o) => getBucket(o.status) === "return_exchange");
   const allDelivered = orders.filter((o) => getBucket(o.status) === "delivered");
   const deliveredOrders = allDelivered.filter((o) => todayIds.includes(o.id));
-  const pastDeliveredOrders = allDelivered.filter((o) => !todayIds.includes(o.id));
+  const sevenDayOrders = allDelivered.filter((o) => isWithin7Days(o));
+  const dateFilteredOrders = allDelivered.filter((o) => matchDateRange(o));
+  const activeCodList = codFilter === "today" ? deliveredOrders : codFilter === "7days" ? sevenDayOrders : dateFilteredOrders;
+  const activeCodSum = activeCodList.reduce((s: number, o: any) => s + Number(o.total_amount || o.price || 0), 0);
 
   const codCollected = deliveredOrders.reduce((sum, o) => {
     const s = String(o.status || "").toLowerCase();
@@ -507,7 +524,7 @@ export default function LerwaDeliveryApp() {
       ? outOrders
       : activeTab === "return_exchange"
       ? returnExchangeOrders
-      : showCodHistory ? pastDeliveredOrders.filter(matchRange) : deliveredOrders;
+      : activeCodList;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
@@ -824,21 +841,40 @@ export default function LerwaDeliveryApp() {
 
         {activeTab === "delivered" && (
           <div className="bg-white border border-emerald-300 rounded-2xl p-3 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-slate-800">
-                {showCodHistory
-                  ? "?? History COD: ?" + pastDeliveredOrders.filter(matchRange).reduce((s: number, o: any) => s + Number(o.total_amount || o.price || 0), 0)
-                  : "?? Today COD (" + todayKey + ")"}
-              </span>
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setShowCodHistory(!showCodHistory)}
-                className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-black cursor-pointer"
+                onClick={() => setCodFilter("today")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer ${codFilter === "today" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
               >
-                {showCodHistory ? "Today (\u20B90)" : "History (" + pastDeliveredOrders.length + ")"}
+                Today ({deliveredOrders.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCodFilter("7days")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer ${codFilter === "7days" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
+              >
+                Last 7 Days ({sevenDayOrders.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCodFilter("date")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer ${codFilter === "date" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
+              >
+                Filter by Date
               </button>
             </div>
-            {showCodHistory && (
+
+            <div className="flex items-center justify-between pt-1 border-t border-slate-100">
+              <span className="text-xs font-bold text-slate-500">
+                {codFilter === "today" ? "Today Collection (" + todayKey + ")" : codFilter === "7days" ? "Last 7 Days Collection" : "Selected Date Collection"}
+              </span>
+              <span className="text-sm font-black text-emerald-700">
+                {"\u20B9" + activeCodSum}
+              </span>
+            </div>
+
+            {codFilter === "date" && (
               <div className="pt-2 border-t border-slate-100 flex flex-wrap items-end gap-2 text-xs">
                 <div className="flex-1 min-w-[110px]">
                   <label className="block text-[10px] font-bold text-slate-500 mb-0.5">From Date</label>
@@ -926,7 +962,7 @@ export default function LerwaDeliveryApp() {
                             : "bg-emerald-100 text-emerald-800"
                         }`}
                       >
-                        {isCod ? `COD ₹${amount}` : `PAID ₹${amount}`}
+                        {isCod ? `{activeTab === "delivered" ? "\uD83D\uDCC5 " + formatOrderDate(order) + " | COD \u20B9" : "COD \u20B9"}${amount}` : `PAID ₹${amount}`}
                       </span>
                     )}
                   </div>
