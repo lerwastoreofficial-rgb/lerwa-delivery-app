@@ -34,13 +34,13 @@ export default function LerwaDeliveryApp() {
     return n.getFullYear() + "-" + String(n.getMonth() + 1).padStart(2, "0") + "-" + String(n.getDate()).padStart(2, "0");
   };
   const [todayKey, setTodayKey] = useState(getTodayStr);
-  const getOrderDay = (o) => {
+  const getOrderDay = (o: any) => {
     const r = o.delivered_at || o.updated_at || o.created_at;
     if (!r) return "";
     const d = new Date(r);
     return isNaN(d.getTime()) ? "" : d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   };
-  const matchRange = (o) => {
+  const matchRange = (o: any) => {
     const d = getOrderDay(o);
     if (!fromDate && !toDate) return true;
     const a = fromDate || toDate;
@@ -827,7 +827,7 @@ export default function LerwaDeliveryApp() {
             <div className="flex items-center justify-between">
               <span className="text-xs font-black text-slate-800">
                 {showCodHistory
-                  ? "?? History COD: ?" + pastDeliveredOrders.filter(matchRange).reduce((s, o) => s + Number(o.total_amount || o.price || 0), 0)
+                  ? "?? History COD: ?" + pastDeliveredOrders.filter(matchRange).reduce((s: number, o: any) => s + Number(o.total_amount || o.price || 0), 0)
                   : "?? Today COD (" + todayKey + ")"}
               </span>
               <button
