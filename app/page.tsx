@@ -27,6 +27,11 @@ export default function LerwaDeliveryApp() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 const [todayIds, setTodayIds] = useState<string[]>([]);
 const [showCodHistory, setShowCodHistory] = useState(false);
+const [fromDate, setFromDate] = useState("");
+const [toDate, setToDate] = useState("");
+const getTodayStr = () => { const n = new Date(); return n.getFullYear() + "-" + String(n.getMonth() + 1).padStart(2, "0") + "-" + String(n.getDate()).padStart(2, "0"); };
+const [todayKey, setTodayKey] = useState(getTodayStr);
+const getOrderDay = (o) => { const r = o.delivered_at || o.updated_at || o.created_at; if (!r) return ""; const d = new Date(r); return isNaN(d.getTime()) ? "" : d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 
   const [scanInput, setScanInput] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -44,6 +49,8 @@ const [showCodHistory, setShowCodHistory] = useState(false);
 
   useEffect(() => {
     if (partner) fetchOrders();
+const t = setInterval(() => { const l = getTodayStr(); setTodayKey((p) => { if (p !== l) { setTodayIds([]); return l; } return p; }); }, 15000);
+return () => clearInterval(t);
   }, [partner]);
 
   useEffect(() => {
@@ -477,7 +484,7 @@ const pastDeliveredOrders = allDelivered.filter((o) => !todayIds.includes(o.id))
       ? outOrders
       : activeTab === "return_exchange"
       ? returnExchangeOrders
-      : showCodHistory ? pastDeliveredOrders : deliveredOrders;
+       : showCodHistory ? pastDeliveredOrders.filter((o) => { const d = getOrderDay(o); if (fromDate && d < fromDate) return false; if (toDate && d > toDate) return false; return true; }) : deliveredOrders;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
@@ -793,6 +800,7 @@ const pastDeliveredOrders = allDelivered.filter((o) => !todayIds.includes(o.id))
         </div>
 
         {activeTab==="delivered"&&(<div className="bg-white border border-emerald-300 rounded-2xl p-3 flex items-center justify-between"><span className="text-xs font-black text-slate-800">{showCodHistory?"?? Past COD History":"?? Today COD (?0)"}</span><button type="button" onClick={()=>setShowCodHistory(!showCodHistory)} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-black cursor-pointer">{showCodHistory?"? Today (?0)":"?? History ("+pastDeliveredOrders.length+")"}</button></div>)}
+{activeTab === "delivered" && showCodHistory && (<div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center gap-2 text-xs"><div className="flex-1 min-w-[115px]"><label className="block text-[10px] font-bold text-slate-500 mb-0.5">From Date</label><input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-800" /></div><div className="flex-1 min-w-[115px]"><label className="block text-[10px] font-bold text-slate-500 mb-0.5">To Date</label><input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-800" /></div><button type="button" onClick={() => { setFromDate(""); setToDate(""); }} className="mt-3.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-black cursor-pointer">All</button></div>)}
 <div className="space-y-3 pt-1">
           {visibleOrders.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 font-semibold">
