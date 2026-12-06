@@ -27,12 +27,6 @@ export default function LerwaDeliveryApp() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [todayIds, setTodayIds] = useState<string[]>([]);
   const [showCodHistory, setShowCodHistory] = useState(false);
-const [fromDate, setFromDate] = useState("");
-const [toDate, setToDate] = useState("");
-const getTodayStr=()=>{const n=new Date();return n.getFullYear()+"-"+String(n.getMonth()+1).padStart(2,"0")+"-"+String(n.getDate()).padStart(2,"0");};
-const [todayKey, setTodayKey] = useState(getTodayStr);
-const getOrderDay=(o: any)=>{const r=o.delivered_at||o.updated_at||o.created_at;if(!r)return "";const d=new Date(r);return isNaN(d.getTime())?"":d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");};
-const matchRange=(o: any)=>{const d=getOrderDay(o);if(!fromDate&&!toDate)return true;const a=fromDate||toDate;const b=toDate||fromDate;const minD=a<=b?a:b;const maxD=a<=b?b:a;return d>=minD&&d<=maxD;};
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const getTodayStr = () => {
@@ -72,8 +66,6 @@ const matchRange=(o: any)=>{const d=getOrderDay(o);if(!fromDate&&!toDate)return 
 
   useEffect(() => {
     if (partner) fetchOrders();
-const t=setInterval(()=>{const l=getTodayStr();setTodayKey((p)=>{if(p!==l){setTodayIds([]);return l;}return p;});},15000);
-return ()=>clearInterval(t);
     const t = setInterval(() => {
       const l = getTodayStr();
       setTodayKey((p) => {
