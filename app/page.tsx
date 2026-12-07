@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "../lib/supabase";
 
-type TabType = "pickup" | "out" | "return_exchange" | "delivered";
+type TabType = "scanned" | "out" | "return_exchange" | "delivered";
 
 const DISPATCHED_STATUSES = new Set(["out_for_delivery", "out for delivery", "dispatched"]);
 const CANCELLED_STATUSES = new Set(["cancelled", "canceled", "rejected", "void"]);
@@ -35,15 +35,31 @@ const formatOrderDate = (o: any) => {
     : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 };
 
-const extractOrderCode = (rawCode: string) => {
+const extractOrderCandidates = (rawCode: string): string[] => {
   const trimmed = String(rawCode || "").trim();
-  if (!trimmed) return "";
-  const afterColon = trimmed.includes(":") ? trimmed.split(":").pop() || trimmed : trimmed;
-  return afterColon
-    .trim()
-    .toUpperCase()
-    .replace(/^#/, "")
-    .replace(/^ORD[-_\s]?/, "");
+  if (!trimmed) return [];
+
+  const pipeParts = trimmed
+    .split("|")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const rawList = pipeParts.length > 1 ? pipeParts : [trimmed];
+  const candidates = new Set<string>();
+
+  for (const item of rawList) {
+    const afterColon = item.includes(":") ? item.split(":").pop() || item : item;
+    const cleaned = afterColon
+      .trim()
+      .toUpperCase()
+      .replace(/^#/, "")
+      .replace(/^ORD[-_\s]?/, "");
+
+    if (cleaned && !cleaned.startsWith("LERWA-DELIVERY-")) {
+      candidates.add(cleaned);
+    }
+  }
+
+  return Array.from(candidates);
 };
 
 export default function LerwaDeliveryApp() {
@@ -66,7 +82,8 @@ export default function LerwaDeliveryApp() {
 
   const [orders, setOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabType>("pickup");
+  const [activeTab, setActiveTab] = useState<TabType>("scanned");
+  const [scannedOrderId, setScannedOrderId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [todayIds, setTodayIds] = useState<string[]>([]);
   const [todayKey, setTodayKey] = useState("");
@@ -207,6 +224,7 @@ export default function LerwaDeliveryApp() {
     localStorage.removeItem("lerwa_delivery_partner");
     setProfileOpen(false);
     setShowChangePwd(false);
+    setScannedOrderId(null);
     setPartner(null);
   };
 
@@ -335,29 +353,32 @@ export default function LerwaDeliveryApp() {
   };
 
   const processScanOrId = async (rawCode: string) => {
-    const clean = extractOrderCode(rawCode);
-    if (!clean) return;
+    const candidates = extractOrderCandidates(rawCode);
+    if (candidates.length === 0) return;
 
     const matched = orders.find((o) => {
       if (getBucket(o.status) === "none") return false;
       const idStr = String(o.id || "").toUpperCase();
       const shortId = idStr.slice(0, 8);
-      const orderNum = extractOrderCode(String(o.order_number || ""));
-      return (
-        idStr === clean ||
-        shortId === clean ||
-        (orderNum && orderNum === clean) ||
-        idStr.startsWith(clean)
+      const orderNum = String(o.order_number || "").trim().toUpperCase();
+
+      return candidates.some(
+        (code) =>
+          idStr === code ||
+          shortId === code ||
+          (orderNum && orderNum === code) ||
+          idStr.startsWith(code)
       );
     });
 
     if (!matched) {
+      setScannedOrderId(null);
       setScanFeedback({
         type: "err",
         msg:
           lang === "hi"
-            ? `सक्रिय ऑर्डर "${clean}" नहीं मिला! सही QR या Order ID डालें।`
-            : `Active order "${clean}" not found!`,
+            ? `सक्रिय ऑर्डर "${candidates.join(" / ")}" नहीं मिला! सही QR या Order ID डालें।`
+            : `Active order "${candidates.join(" / ")}" not found!`,
       });
       return;
     }
@@ -365,63 +386,52 @@ export default function LerwaDeliveryApp() {
     const bucket = getBucket(matched.status);
     const s = String(matched.status || "").toLowerCase().trim();
     const shortTag = `#${String(matched.id).slice(0, 8)}`;
+    const prodInfo = `${matched.product_name || matched.title || "Item"} (Qty: ${
+      matched.quantity || 1
+    })`;
 
     if (bucket === "pickup") {
-      const ok = await updateOrderStatus(matched.id, "out_for_delivery");
-      if (ok) {
-        setActiveTab("out");
-        setScanFeedback({
-          type: "ok",
-          msg:
-            lang === "hi"
-              ? `${shortTag} पिकअप हो गया और Dispatched (Out for Delivery) हो गया!`
-              : `${shortTag} picked up and marked Dispatched!`,
-        });
-      }
+      setScannedOrderId(matched.id);
+      setActiveTab("scanned");
+      setScanFeedback({
+        type: "ok",
+        msg:
+          lang === "hi"
+            ? `QR मिला (${shortTag}): ${prodInfo} — नीचे से पिकअप कन्फर्म करें।`
+            : `QR Matched (${shortTag}): ${prodInfo} — confirm pickup below.`,
+      });
     } else if (bucket === "out") {
       if (!isAssignedToCurrentPartner(matched)) {
         setScanFeedback({
           type: "err",
           msg:
             lang === "hi"
-              ? `यह ऑर्डर (${shortTag}) दूसरे डिलीवरी बॉय के पास है।`
-              : `Order ${shortTag} belongs to another delivery partner.`,
+              ? `यह ऑर्डर (${shortTag}) दूसरे डिलीवरी बॉय के पास डिस्पैच है।`
+              : `Order ${shortTag} is dispatched with another partner.`,
         });
         return;
       }
-      const ok = await updateOrderStatus(matched.id, "delivered");
-      if (ok) {
-        setActiveTab("delivered");
-        setScanFeedback({
-          type: "ok",
-          msg:
-            lang === "hi"
-              ? `${shortTag} सफलतापूर्वक डिलीवर हो गया!`
-              : `${shortTag} marked as Delivered!`,
-        });
-      }
+      setScannedOrderId(matched.id);
+      setActiveTab("out");
+      setScanFeedback({
+        type: "ok",
+        msg:
+          lang === "hi"
+            ? `पिकअप हो चुका ऑर्डर (${shortTag}) मिला — अब डिलीवर करने के लिए तैयार है!`
+            : `Picked-up order (${shortTag}) found — ready to mark Delivered!`,
+      });
     } else if (bucket === "return_exchange") {
-      if (s === "picked_up_return") {
-        await updateOrderStatus(matched.id, "returned_to_shop");
-        setActiveTab("delivered");
-        setScanFeedback({
-          type: "ok",
-          msg:
-            lang === "hi"
-              ? `${shortTag} दुकान पर जमा हो गया!`
-              : `${shortTag} dropped off at shop!`,
-        });
-      } else {
-        await updateOrderStatus(matched.id, "picked_up_return");
-        setActiveTab("return_exchange");
-        setScanFeedback({
-          type: "ok",
-          msg:
-            lang === "hi"
-              ? `${shortTag} कस्टमर से पिकअप हो गया — अब दुकान पर जमा करें।`
-              : `${shortTag} picked up from customer — drop off at shop.`,
-        });
-      }
+      setScannedOrderId(matched.id);
+      setActiveTab("return_exchange");
+      setScanFeedback({
+        type: "ok",
+        msg:
+          lang === "hi"
+            ? `रिटर्न/एक्सचेंज ऑर्डर (${shortTag}) मिला — ${
+                s === "picked_up_return" ? "दुकान पर जमा करें" : "कस्टमर से पिकअप करें"
+              }।`
+            : `Return/Exchange order (${shortTag}) found.`,
+      });
     } else {
       setScanFeedback({
         type: "err",
@@ -462,8 +472,8 @@ export default function LerwaDeliveryApp() {
           type: "err",
           msg:
             lang === "hi"
-              ? "कैमरा अनुमति नहीं मिली — नीचे Order ID डालकर Verify दबाएं।"
-              : "Camera permission unavailable — enter Order ID below.",
+              ? "कैमरा अनुमति नहीं मिली — नीचे QR या Order ID डालकर Verify दबाएं।"
+              : "Camera permission unavailable — enter QR or Order ID below.",
         });
         setScannerOpen(false);
       });
@@ -530,9 +540,7 @@ export default function LerwaDeliveryApp() {
                 LS
               </div>
             )}
-            <h1 className="text-xl font-black tracking-tight text-slate-900 pt-2">
-              LERWA STORE
-            </h1>
+            <h1 className="text-xl font-black tracking-tight text-slate-900 pt-2">LERWA STORE</h1>
             <p className="text-xs text-slate-500 font-medium">
               {lang === "hi"
                 ? "डिलीवरी पार्टनर लॉगिन (मोबाइल नंबर और पासवर्ड)"
@@ -595,12 +603,16 @@ export default function LerwaDeliveryApp() {
   }
 
   const activeOrders = orders.filter((o) => getBucket(o.status) !== "none");
-  const pickupOrders = activeOrders.filter((o) => getBucket(o.status) === "pickup");
+  const scannedPickupOrders = activeOrders.filter(
+    (o) => getBucket(o.status) === "pickup" && String(o.id) === String(scannedOrderId || "")
+  );
   const outOrders = activeOrders.filter(
     (o) => getBucket(o.status) === "out" && isAssignedToCurrentPartner(o)
   );
   const returnExchangeOrders = activeOrders.filter(
-    (o) => getBucket(o.status) === "return_exchange"
+    (o) =>
+      getBucket(o.status) === "return_exchange" &&
+      (String(o.id) === String(scannedOrderId || "") || isAssignedToCurrentPartner(o))
   );
   const allDelivered = activeOrders.filter(
     (o) => getBucket(o.status) === "delivered" && isAssignedToCurrentPartner(o)
@@ -627,8 +639,8 @@ export default function LerwaDeliveryApp() {
   }, 0);
 
   const visibleOrders =
-    activeTab === "pickup"
-      ? pickupOrders
+    activeTab === "scanned"
+      ? scannedPickupOrders
       : activeTab === "out"
       ? outOrders
       : activeTab === "return_exchange"
@@ -702,9 +714,7 @@ export default function LerwaDeliveryApp() {
                   <div className="font-black text-sm text-slate-900 pt-1">
                     {partner?.name || "Delivery Partner"}
                   </div>
-                  <div className="text-xs font-bold text-slate-600">
-                    {partner?.phone || "-"}
-                  </div>
+                  <div className="text-xs font-bold text-slate-600">{partner?.phone || "-"}</div>
                 </div>
 
                 <div className="border-t border-slate-100 pt-2">
@@ -803,12 +813,13 @@ export default function LerwaDeliveryApp() {
           </span>
         </div>
 
+        {/* मुख्य QR स्कैन / ऑर्डर ID बॉक्स */}
         <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black text-slate-800">
               {lang === "hi"
-                ? "QR स्कैन या Order ID से पिकअप / डिलीवर करें"
-                : "Scan QR or Enter Order ID"}
+                ? "QR स्कैन या Order ID डालें (पिकअप / डिलीवरी)"
+                : "Scan QR or Enter Order ID (Pickup / Deliver)"}
             </span>
             <button
               type="button"
@@ -839,7 +850,7 @@ export default function LerwaDeliveryApp() {
               onKeyDown={(e) => e.key === "Enter" && processScanOrId(scanInput)}
               placeholder={
                 lang === "hi"
-                  ? "बिल QR या Order ID डालें (उदा. 8A12F4...)"
+                  ? "बिल QR या Order ID डालें..."
                   : "Enter Bill QR or Order ID..."
               }
               className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-bold uppercase focus:outline-none focus:border-amber-500"
@@ -849,7 +860,7 @@ export default function LerwaDeliveryApp() {
               onClick={() => processScanOrId(scanInput)}
               className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black cursor-pointer"
             >
-              Pickup / Verify
+              Scan / Check
             </button>
           </div>
 
@@ -866,22 +877,25 @@ export default function LerwaDeliveryApp() {
           )}
         </div>
 
+        {/* डैशबोर्ड कार्ड्स */}
         <div>
           <div className="text-[11px] font-extrabold text-slate-500 uppercase mb-2 tracking-wider">
             {lang === "hi" ? "ऑर्डर डैशबोर्ड" : "ORDER DASHBOARD"}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <button
-              onClick={() => setActiveTab("pickup")}
+              onClick={() => setActiveTab("scanned")}
               className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                activeTab === "pickup"
+                activeTab === "scanned"
                   ? "bg-amber-100 border-amber-400 shadow-xs"
                   : "bg-amber-50/60 border-amber-200"
               }`}
             >
-              <div className="text-2xl font-black text-slate-900">{pickupOrders.length}</div>
+              <div className="text-2xl font-black text-slate-900">
+                {scannedPickupOrders.length}
+              </div>
               <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
-                {lang === "hi" ? "दुकान से पिकअप" : "PICKUP READY"}
+                {lang === "hi" ? "स्कैन किया पिकअप" : "SCANNED PICKUP"}
               </div>
             </button>
 
@@ -911,7 +925,7 @@ export default function LerwaDeliveryApp() {
                 {returnExchangeOrders.length}
               </div>
               <div className="text-[11px] font-extrabold text-rose-800 mt-0.5">
-                {lang === "hi" ? "रिटर्न / एक्सचेंज पिकअप" : "RETURN / EXCHANGE"}
+                {lang === "hi" ? "रिटर्न / एक्सचेंज" : "RETURN / EXCHANGE"}
               </div>
             </button>
 
@@ -1018,12 +1032,17 @@ export default function LerwaDeliveryApp() {
           </div>
         )}
 
+        {/* ऑर्डर विवरण कार्ड */}
         <div className="space-y-3 pt-1">
           {visibleOrders.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 font-semibold">
-              {activeTab === "out"
+              {activeTab === "scanned"
                 ? lang === "hi"
-                  ? "आपके द्वारा स्कैन/पिकअप किया गया कोई डिस्पैच ऑर्डर अभी नहीं है।"
+                  ? "नया ऑर्डर अपने आप लिस्ट में नहीं दिखता — पहले ऊपर QR स्कैन या Order ID डालें।"
+                  : "New orders do not auto-list — scan QR or enter Order ID above first."
+                : activeTab === "out"
+                ? lang === "hi"
+                  ? "आपके द्वारा पिकअप/डिस्पैच किया गया कोई ऑर्डर अभी नहीं है।"
                   : "No dispatched orders picked up by you yet."
                 : lang === "hi"
                 ? "इस सेक्शन में अभी कोई ऑर्डर नहीं है।"
@@ -1055,8 +1074,8 @@ export default function LerwaDeliveryApp() {
                       <h3 className="font-black text-sm text-slate-900 mt-0.5">
                         {o.product_name || o.title || "Garment Order"}
                       </h3>
-                      <div className="text-xs text-slate-500 font-semibold">
-                        Qty: {o.quantity || 1}
+                      <div className="text-xs text-slate-700 font-bold mt-0.5">
+                        {lang === "hi" ? "मात्रा (Qty):" : "Qty:"} {o.quantity || 1}
                       </div>
                     </div>
 
@@ -1119,23 +1138,50 @@ export default function LerwaDeliveryApp() {
                     </div>
                   </div>
 
-                  {activeTab === "pickup" && (
+                  {activeTab === "scanned" && !isDispatchedReady && (
                     <button
-                      onClick={() => updateOrderStatus(o.id, "out_for_delivery")}
+                      onClick={async () => {
+                        const ok = await updateOrderStatus(o.id, "out_for_delivery");
+                        if (ok) {
+                          setScannedOrderId(o.id);
+                          setActiveTab("out");
+                          setScanFeedback({
+                            type: "ok",
+                            msg:
+                              lang === "hi"
+                                ? `#${String(o.id).slice(
+                                    0,
+                                    8
+                                  )} पिकअप व डिस्पैच हो गया! अब दोबारा QR स्कैन करके डिलीवर कर सकते हैं।`
+                                : `#${String(o.id).slice(
+                                    0,
+                                    8
+                                  )} picked up & dispatched! Scan again to deliver.`,
+                          });
+                        }
+                      }}
                       disabled={updatingId === o.id}
                       className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs cursor-pointer shadow-xs"
                     >
                       {updatingId === o.id
                         ? "..."
                         : lang === "hi"
-                        ? "पिकअप व डिस्पैच कन्फर्म करें →"
-                        : "Confirm Pickup & Dispatch →"}
+                        ? "पिकअप कन्फर्म करें (Mark Dispatched) →"
+                        : "Confirm Pickup (Mark Dispatched) →"}
                     </button>
                   )}
 
                   {activeTab === "out" && isDispatchedReady && (
                     <button
-                      onClick={() => updateOrderStatus(o.id, "delivered")}
+                      onClick={async () => {
+                        const ok = await updateOrderStatus(o.id, "delivered");
+                        if (ok) {
+                          if (String(scannedOrderId) === String(o.id)) {
+                            setScannedOrderId(null);
+                          }
+                          setActiveTab("delivered");
+                        }
+                      }}
                       disabled={updatingId === o.id}
                       className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer shadow-xs"
                     >
