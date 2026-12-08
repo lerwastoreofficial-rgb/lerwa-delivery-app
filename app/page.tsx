@@ -21,10 +21,11 @@ const getTodayStr = () => {
 
 const getSixMonthsAgoStr = () => {
   const n = new Date();
-  n.setMonth(n.getMonth() - 6);
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(
-    n.getDate()
-  ).padStart(2, "0")}`;
+  const sixMonthsAgo = new Date(n.getFullYear(), n.getMonth() - 6, n.getDate());
+  return `${sixMonthsAgo.getFullYear()}-${String(sixMonthsAgo.getMonth() + 1).padStart(
+    2,
+    "0"
+  )}-${String(sixMonthsAgo.getDate()).padStart(2, "0")}`;
 };
 
 const getOrderDay = (o: any) => {
@@ -87,8 +88,8 @@ export default function LerwaDeliveryApp() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [earningOpen, setEarningOpen] = useState(false);
   const [earningFilter, setEarningFilter] = useState<"today" | "7days" | "date">("today");
-  const [earningFrom, setEarningFrom] = useState(getSixMonthsAgoStr());
-  const [earningTo, setEarningTo] = useState(getTodayStr());
+  const [earningFrom, setEarningFrom] = useState(() => getSixMonthsAgoStr());
+  const [earningTo, setEarningTo] = useState(() => getTodayStr());
 
   const [showChangePwd, setShowChangePwd] = useState(false);
   const [oldPwd, setOldPwd] = useState("");
@@ -110,8 +111,8 @@ export default function LerwaDeliveryApp() {
   const [codModalOpen, setCodModalOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"today" | "7days" | "date">("today");
-  const [historyFrom, setHistoryFrom] = useState(getSixMonthsAgoStr());
-  const [historyTo, setHistoryTo] = useState(getTodayStr());
+  const [historyFrom, setHistoryFrom] = useState(() => getSixMonthsAgoStr());
+  const [historyTo, setHistoryTo] = useState(() => getTodayStr());
 
   const [scannedOrderId, setScannedOrderId] = useState<string | null>(null);
   const [scannedIds, setScannedIds] = useState<string[]>([]);
@@ -598,7 +599,6 @@ export default function LerwaDeliveryApp() {
     return `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`;
   };
 
-  // Only orders scanned by delivery boy or already Out for Delivery for this partner appear in Recent Orders
   const recentOrders = useMemo(() => {
     return orders.filter((o) => {
       const idStr = String(o.id);
@@ -1456,7 +1456,6 @@ export default function LerwaDeliveryApp() {
         </div>
       </main>
 
-      {/* Delivered & COD Popup */}
       {codModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
@@ -1506,7 +1505,6 @@ export default function LerwaDeliveryApp() {
         </div>
       )}
 
-      {/* History Popup */}
       {historyOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl max-h-[88vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
@@ -1632,7 +1630,6 @@ export default function LerwaDeliveryApp() {
         </div>
       )}
 
-      {/* My Earning Modal */}
       {earningOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl max-h-[88vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
