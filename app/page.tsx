@@ -12,31 +12,28 @@ const DISPATCHED_STATUSES = new Set([
 ]);
 const CANCELLED_STATUSES = new Set(["cancelled", "canceled", "rejected", "void"]);
 
-const getTodayStr = () => {
-  const n = new Date();
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(
-    n.getDate()
+const formatDateObj = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
   ).padStart(2, "0")}`;
+
+const getSafeTodayStr = () => {
+  if (typeof window === "undefined") return "2026-12-08";
+  return formatDateObj(new Date());
 };
 
-const getSixMonthsAgoStr = () => {
+const getSafeSixMonthsAgoStr = () => {
+  if (typeof window === "undefined") return "2026-06-08";
   const n = new Date();
-  const sixMonthsAgo = new Date(n.getFullYear(), n.getMonth() - 6, n.getDate());
-  return `${sixMonthsAgo.getFullYear()}-${String(sixMonthsAgo.getMonth() + 1).padStart(
-    2,
-    "0"
-  )}-${String(sixMonthsAgo.getDate()).padStart(2, "0")}`;
+  const sixAgo = new Date(n.getFullYear(), n.getMonth() - 6, n.getDate());
+  return formatDateObj(sixAgo);
 };
 
 const getOrderDay = (o: any) => {
   const raw = o.delivered_at || o.updated_at || o.created_at;
   if (!raw) return "";
   const d = new Date(raw);
-  return isNaN(d.getTime())
-    ? ""
-    : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-        d.getDate()
-      ).padStart(2, "0")}`;
+  return isNaN(d.getTime()) ? "" : formatDateObj(d);
 };
 
 const formatOrderDate = (o: any) => {
@@ -88,8 +85,8 @@ export default function LerwaDeliveryApp() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [earningOpen, setEarningOpen] = useState(false);
   const [earningFilter, setEarningFilter] = useState<"today" | "7days" | "date">("today");
-  const [earningFrom, setEarningFrom] = useState(() => getSixMonthsAgoStr());
-  const [earningTo, setEarningTo] = useState(() => getTodayStr());
+  const [earningFrom, setEarningFrom] = useState("2026-06-08");
+  const [earningTo, setEarningTo] = useState("2026-12-08");
 
   const [showChangePwd, setShowChangePwd] = useState(false);
   const [oldPwd, setOldPwd] = useState("");
@@ -111,15 +108,16 @@ export default function LerwaDeliveryApp() {
   const [codModalOpen, setCodModalOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"today" | "7days" | "date">("today");
-  const [historyFrom, setHistoryFrom] = useState(() => getSixMonthsAgoStr());
-  const [historyTo, setHistoryTo] = useState(() => getTodayStr());
+  const [historyFrom, setHistoryFrom] = useState("2026-06-08");
+  const [historyTo, setHistoryTo] = useState("2026-12-08");
 
   const [scannedOrderId, setScannedOrderId] = useState<string | null>(null);
   const [scannedIds, setScannedIds] = useState<string[]>([]);
   const [pickupConfirmedIds, setPickupConfirmedIds] = useState<string[]>([]);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [todayIds, setTodayIds] = useState<string[]>([]);
-  const [todayKey, setTodayKey] = useState("");
+  const [todayKey, setTodayKey] = useState("2026-12-08");
+  const [sixMonthsMinKey, setSixMonthsMinKey] = useState("2026-06-08");
 
   const [scanInput, setScanInput] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -130,6 +128,15 @@ export default function LerwaDeliveryApp() {
   const scannerRef = useRef<any>(null);
 
   useEffect(() => {
+    const tStr = getSafeTodayStr();
+    const sStr = getSafeSixMonthsAgoStr();
+    setTodayKey(tStr);
+    setSixMonthsMinKey(sStr);
+    setEarningFrom(sStr);
+    setEarningTo(tStr);
+    setHistoryFrom(sStr);
+    setHistoryTo(tStr);
+
     const saved = localStorage.getItem("lerwa_delivery_partner");
     if (saved) {
       try {
@@ -140,9 +147,10 @@ export default function LerwaDeliveryApp() {
 
   useEffect(() => {
     if (partner) fetchOrders();
-    setTodayKey(getTodayStr());
     const timer = setInterval(() => {
-      const localDay = getTodayStr();
+      const localDay = getSafeTodayStr();
+      const sStr = getSafeSixMonthsAgoStr();
+      setSixMonthsMinKey(sStr);
       setTodayKey((prev) => {
         if (prev !== localDay) {
           setTodayIds([]);
@@ -676,24 +684,21 @@ export default function LerwaDeliveryApp() {
     toVal: string
   ) => {
     if (!dayStr) return false;
-    const minSixMonths = getSixMonthsAgoStr();
-    if (dayStr < minSixMonths) return false;
+    if (dayStr < sixMonthsMinKey) return false;
 
     if (mode === "today") {
       return Boolean(todayKey) && dayStr === todayKey;
     }
 
     if (mode === "7days") {
-      const now = new Date();
-      const sevenAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      const sevenStr = `${sevenAgo.getFullYear()}-${String(
-        sevenAgo.getMonth() + 1
-      ).padStart(2, "0")}-${String(sevenAgo.getDate()).padStart(2, "0")}`;
-      return dayStr >= sevenStr && dayStr <= (todayKey || getTodayStr());
+      const base = new Date(`${todayKey || "2026-12-08"}T00:00:00`);
+      const sevenAgo = new Date(base.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const sevenStr = formatDateObj(sevenAgo);
+      return dayStr >= sevenStr && dayStr <= (todayKey || "2026-12-08");
     }
 
-    const start = fromVal < minSixMonths ? minSixMonths : fromVal;
-    const end = toVal || getTodayStr();
+    const start = fromVal < sixMonthsMinKey ? sixMonthsMinKey : fromVal;
+    const end = toVal || todayKey || "2026-12-08";
     return dayStr >= start && dayStr <= end;
   };
 
@@ -701,7 +706,7 @@ export default function LerwaDeliveryApp() {
     return allDelivered.filter((o) =>
       filterByRange(getOrderDay(o), historyFilter, historyFrom, historyTo)
     );
-  }, [allDelivered, historyFilter, historyFrom, historyTo, todayKey]);
+  }, [allDelivered, historyFilter, historyFrom, historyTo, todayKey, sixMonthsMinKey]);
 
   const perDeliveryRate = Number(partner?.earning_per_delivery || 25);
   const perReturnRate = Number(partner?.earning_per_return || 20);
@@ -755,7 +760,7 @@ export default function LerwaDeliveryApp() {
     return earningHistoryRows.filter((r) =>
       filterByRange(r.day, earningFilter, earningFrom, earningTo)
     );
-  }, [earningHistoryRows, earningFilter, earningFrom, earningTo, todayKey]);
+  }, [earningHistoryRows, earningFilter, earningFrom, earningTo, todayKey, sixMonthsMinKey]);
 
   const totalEarningDisplay = useMemo(() => {
     return filteredEarningRows.reduce((sum, r) => sum + r.amount, 0);
@@ -1571,8 +1576,8 @@ export default function LerwaDeliveryApp() {
                     </label>
                     <input
                       type="date"
-                      min={getSixMonthsAgoStr()}
-                      max={historyTo || getTodayStr()}
+                      min={sixMonthsMinKey}
+                      max={historyTo || todayKey}
                       value={historyFrom}
                       onChange={(e) => setHistoryFrom(e.target.value)}
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
@@ -1584,8 +1589,8 @@ export default function LerwaDeliveryApp() {
                     </label>
                     <input
                       type="date"
-                      min={historyFrom || getSixMonthsAgoStr()}
-                      max={getTodayStr()}
+                      min={historyFrom || sixMonthsMinKey}
+                      max={todayKey}
                       value={historyTo}
                       onChange={(e) => setHistoryTo(e.target.value)}
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
@@ -1711,8 +1716,8 @@ export default function LerwaDeliveryApp() {
                     </label>
                     <input
                       type="date"
-                      min={getSixMonthsAgoStr()}
-                      max={earningTo || getTodayStr()}
+                      min={sixMonthsMinKey}
+                      max={earningTo || todayKey}
                       value={earningFrom}
                       onChange={(e) => setEarningFrom(e.target.value)}
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
@@ -1724,8 +1729,8 @@ export default function LerwaDeliveryApp() {
                     </label>
                     <input
                       type="date"
-                      min={earningFrom || getSixMonthsAgoStr()}
-                      max={getTodayStr()}
+                      min={earningFrom || sixMonthsMinKey}
+                      max={todayKey}
                       value={earningTo}
                       onChange={(e) => setEarningTo(e.target.value)}
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
