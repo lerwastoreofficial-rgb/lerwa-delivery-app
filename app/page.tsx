@@ -474,8 +474,8 @@ export default function LerwaDeliveryApp() {
         type: "ok",
         msg:
           lang === "hi"
-            ? `QR स्कैन से ऑर्डर मिला (${shortTag}): ${prodInfo} — नीचे से पिकअप कन्फर्म करें (Out for Delivery हो जाएगा)।`
-            : `QR Scanned (${shortTag}): ${prodInfo} — confirm pickup below to mark Out for Delivery.`,
+            ? `QR स्कैन से ऑर्डर मिला (${shortTag}): ${prodInfo} — नीचे से पिकअप कन्फर्म करें।`
+            : `QR Scanned (${shortTag}): ${prodInfo} — confirm pickup below.`,
       });
     } else if (bucket === "out") {
       if (!isAssignedToCurrentPartner(matched)) {
@@ -494,7 +494,7 @@ export default function LerwaDeliveryApp() {
         type: "ok",
         msg:
           lang === "hi"
-            ? `ऑर्डर (${shortTag}) पहले से Out for Delivery है — अब डिलीवर या कैंसिल कर सकते हैं!`
+            ? `ऑर्डर (${shortTag}) Out for Delivery है — अब डिलीवर या कैंसिल कर सकते हैं!`
             : `Order (${shortTag}) is Out for Delivery — ready to Deliver or Cancel!`,
       });
     } else if (bucket === "return_exchange") {
@@ -578,6 +578,7 @@ export default function LerwaDeliveryApp() {
     };
   }, [scannerOpen]);
 
+  // Clicking Scan / Check opens camera QR scanner (or checks typed ID if entered)
   const handleScanCheckClick = () => {
     if (scanInput.trim()) {
       processScanOrId(scanInput);
@@ -907,7 +908,7 @@ export default function LerwaDeliveryApp() {
             onClick={() => setEarningOpen(true)}
             className="px-2.5 py-1.5 rounded-full border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-black cursor-pointer whitespace-nowrap"
           >
-            {lang === "hi" ? "My Earning" : "My Earning"}
+            My Earning
           </button>
 
           <button
@@ -1084,7 +1085,7 @@ export default function LerwaDeliveryApp() {
           </span>
         </div>
 
-        {/* आज कुल कितनी डिलीवरी और कितने रिटर्न/एक्सचेंज हुए — अलग सेक्शन */}
+        {/* आज कुल कितनी डिलीवरी और कितने रिटर्न/एक्सचेंज हुए */}
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-white border border-emerald-200 rounded-2xl p-3 shadow-2xs">
             <div className="text-[10px] font-extrabold text-slate-500 uppercase">
@@ -1104,7 +1105,7 @@ export default function LerwaDeliveryApp() {
           </div>
         </div>
 
-        {/* मुख्य QR स्कैन / ऑर्डर ID बॉक्स */}
+        {/* मुख्य QR स्कैन / ऑर्डर ID बॉक्स — काला 'कैमरा स्कैन' हटाया, पीला 'Scan / Check' क्लिकेबल */}
         <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black text-slate-800">
@@ -1164,7 +1165,7 @@ export default function LerwaDeliveryApp() {
           )}
         </div>
 
-        {/* डैशबोर्ड कार्ड्स */}
+        {/* डैशबोर्ड कार्ड्स: रीसेंट ऑर्डर, डिलीवर व COD हिसाब, रिटर्न/एक्सचेंज, कैंसल्ड */}
         <div>
           <div className="text-[11px] font-extrabold text-slate-500 uppercase mb-2 tracking-wider">
             {lang === "hi" ? "ऑर्डर डैशबोर्ड" : "ORDER DASHBOARD"}
