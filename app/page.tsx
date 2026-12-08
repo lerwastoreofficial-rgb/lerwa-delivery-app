@@ -879,8 +879,6 @@ export default function LerwaDeliveryApp() {
     );
   }
 
-  const partnerCodeDisplay = partner?.partner_code || partner?.code || "83";
-
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 py-3 flex items-center justify-between gap-2 shadow-xs">
@@ -1081,7 +1079,7 @@ export default function LerwaDeliveryApp() {
               {lang === "hi" ? "डिलीवरी पार्टनर" : "DELIVERY PARTNER"}
             </div>
             <div className="font-black text-sm text-slate-900">
-              {partner.name} • {partnerCodeDisplay} • {partner.phone || "-"}
+              {partner.name} • {partner.phone || "-"}
             </div>
           </div>
           <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-black">
