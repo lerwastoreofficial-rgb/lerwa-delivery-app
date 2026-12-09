@@ -446,7 +446,7 @@ export default function LerwaDeliveryApp() {
 
     const { data: updatedRows, error } = await supabase
       .from("orders")
-      .update({ status: newStatus })
+      .update(newStatus === "delivered" ? { status: newStatus, delivered_at: new Date().toISOString() } : DISPATCHED_STATUSES.has(newStatus) ? { status: newStatus, dispatched_at: new Date().toISOString() } : { status: newStatus })
       .eq("id", orderId)
       .select();
 
