@@ -18,12 +18,12 @@ const formatDateObj = (d: Date) =>
   ).padStart(2, "0")}`;
 
 const getSafeTodayStr = () => {
-  if (typeof window === "undefined") return "2026-12-08";
+  if (typeof window === "undefined") return "2026-12-09";
   return formatDateObj(new Date());
 };
 
 const getSafeSixMonthsAgoStr = () => {
-  if (typeof window === "undefined") return "2026-06-08";
+  if (typeof window === "undefined") return "2026-06-09";
   const n = new Date();
   const sixAgo = new Date(n.getFullYear(), n.getMonth() - 6, n.getDate());
   return formatDateObj(sixAgo);
@@ -85,8 +85,8 @@ export default function LerwaDeliveryApp() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [earningOpen, setEarningOpen] = useState(false);
   const [earningFilter, setEarningFilter] = useState<"today" | "7days" | "date">("today");
-  const [earningFrom, setEarningFrom] = useState("2026-06-08");
-  const [earningTo, setEarningTo] = useState("2026-12-08");
+  const [earningFrom, setEarningFrom] = useState("2026-06-09");
+  const [earningTo, setEarningTo] = useState("2026-12-09");
 
   const [showChangePwd, setShowChangePwd] = useState(false);
   const [oldPwd, setOldPwd] = useState("");
@@ -108,16 +108,16 @@ export default function LerwaDeliveryApp() {
   const [codModalOpen, setCodModalOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"today" | "7days" | "date">("today");
-  const [historyFrom, setHistoryFrom] = useState("2026-06-08");
-  const [historyTo, setHistoryTo] = useState("2026-12-08");
+  const [historyFrom, setHistoryFrom] = useState("2026-06-09");
+  const [historyTo, setHistoryTo] = useState("2026-12-09");
 
   const [scannedOrderId, setScannedOrderId] = useState<string | null>(null);
   const [scannedIds, setScannedIds] = useState<string[]>([]);
   const [pickupConfirmedIds, setPickupConfirmedIds] = useState<string[]>([]);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [todayIds, setTodayIds] = useState<string[]>([]);
-  const [todayKey, setTodayKey] = useState("2026-12-08");
-  const [sixMonthsMinKey, setSixMonthsMinKey] = useState("2026-06-08");
+  const [todayKey, setTodayKey] = useState("2026-12-09");
+  const [sixMonthsMinKey, setSixMonthsMinKey] = useState("2026-06-09");
 
   const [scanInput, setScanInput] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -691,14 +691,14 @@ export default function LerwaDeliveryApp() {
     }
 
     if (mode === "7days") {
-      const base = new Date(`${todayKey || "2026-12-08"}T00:00:00`);
+      const base = new Date(`${todayKey || "2026-12-09"}T00:00:00`);
       const sevenAgo = new Date(base.getTime() - 7 * 24 * 60 * 60 * 1000);
       const sevenStr = formatDateObj(sevenAgo);
-      return dayStr >= sevenStr && dayStr <= (todayKey || "2026-12-08");
+      return dayStr >= sevenStr && dayStr <= (todayKey || "2026-12-09");
     }
 
     const start = fromVal < sixMonthsMinKey ? sixMonthsMinKey : fromVal;
-    const end = toVal || todayKey || "2026-12-08";
+    const end = toVal || todayKey || "2026-12-09";
     return dayStr >= start && dayStr <= end;
   };
 
@@ -881,49 +881,49 @@ export default function LerwaDeliveryApp() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 py-3 flex items-center justify-between gap-2 shadow-xs">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-2.5 py-2.5 flex items-center justify-between gap-1.5 shadow-xs">
+        <div className="flex items-center gap-1.5 flex-shrink-0">
           {!logoError ? (
             <img
               src="/logo.png"
               alt="Lerwa Store Logo"
               onError={() => setLogoError(true)}
-              className="w-9 h-9 rounded-full object-contain bg-white border border-slate-200 p-0.5 flex-shrink-0"
+              className="w-8 h-8 rounded-full object-contain bg-white border border-slate-200 p-0.5 flex-shrink-0"
             />
           ) : (
-            <div className="w-9 h-9 rounded-full bg-amber-500 text-white font-black text-sm flex items-center justify-center flex-shrink-0">
+            <div className="w-8 h-8 rounded-full bg-amber-500 text-white font-black text-xs flex items-center justify-center flex-shrink-0">
               LS
             </div>
           )}
-          <div className="min-w-0">
-            <div className="font-black text-sm text-slate-900 leading-tight truncate">
+          <div className="leading-none">
+            <div className="font-black text-[12px] sm:text-sm text-slate-900 whitespace-nowrap">
               LERWA STORE
             </div>
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wide mt-0.5 whitespace-nowrap">
               DELIVERY APP
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-shrink-0">
+        <div className="flex items-center gap-1 flex-shrink-0">
           <button
             type="button"
             onClick={() => setEarningOpen(true)}
-            className="px-2.5 py-1.5 rounded-full border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-black cursor-pointer whitespace-nowrap"
+            className="px-2 py-1.5 rounded-full border border-emerald-300 bg-emerald-50 text-emerald-900 text-[11px] font-black cursor-pointer whitespace-nowrap"
           >
             My Earning
           </button>
 
           <button
             onClick={() => setLang(lang === "hi" ? "en" : "hi")}
-            className="px-2.5 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+            className="px-2 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-700 cursor-pointer whitespace-nowrap"
           >
             {lang === "hi" ? "हिंदी" : "EN"}
           </button>
 
           <button
             onClick={fetchOrders}
-            className="px-2.5 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+            className="w-7 h-7 rounded-full border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 flex items-center justify-center cursor-pointer"
           >
             {loadingOrders ? "..." : "↻"}
           </button>
@@ -935,12 +935,21 @@ export default function LerwaDeliveryApp() {
                 setProfileOpen(!profileOpen);
                 setPwdFeedback(null);
               }}
-              className="flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full bg-slate-900 text-white text-xs font-bold cursor-pointer shadow-xs"
+              aria-label="Profile"
+              className="w-8 h-8 rounded-full bg-slate-900 text-amber-400 flex items-center justify-center cursor-pointer shadow-xs border border-slate-700"
             >
-              <span className="w-6 h-6 rounded-full bg-amber-500 text-white font-black text-[11px] flex items-center justify-center uppercase">
-                {String(partner?.name || "P").charAt(0)}
-              </span>
-              <span>{lang === "hi" ? "प्रोफ़ाइल" : "Profile"}</span>
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                className="w-4 h-4"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M7.5 6a4.5 4.5 0 1 1 9 0 4.5 4.5 0 0 1-9 0ZM3.751 20.105a8.25 8.25 0 0 1 16.498 0 .75.75 0 0 1-.437.695A18.683 18.683 0 0 1 12 22.5c-2.786 0-5.433-.608-7.812-1.7a.75.75 0 0 1-.437-.695Z"
+                  clipRule="evenodd"
+                />
+              </svg>
             </button>
 
             {profileOpen && (
