@@ -11,15 +11,6 @@ const DISPATCHED_STATUSES = new Set([
   "dispatched",
 ]);
 const CANCELLED_STATUSES = new Set(["cancelled", "canceled", "rejected", "void"]);
-const PICKUP_PENDING_STATUSES = new Set([
-  "",
-  "pending",
-  "confirmed",
-  "accepted",
-  "packed",
-  "ready_for_pickup",
-  "created",
-]);
 
 const DELIVERY_QR_PREFIX = "LERWA_DELIVERY_QR";
 
@@ -39,7 +30,6 @@ const verifyAndExtractDeliveryQr = (rawCode: string): string | null => {
   const trimmed = String(rawCode || "").trim();
   if (!trimmed) return null;
 
-  // Strict Lerwa Delivery App QR format: LERWA_DELIVERY_QR|<ORDER_ID>|<SIG>
   if (trimmed.toUpperCase().startsWith(`${DELIVERY_QR_PREFIX}|`)) {
     const parts = trimmed.split("|");
     if (parts.length < 3) return null;
@@ -85,7 +75,11 @@ const formatOrderDate = (o: any) => {
   const d = new Date(raw);
   return isNaN(d.getTime())
     ? ""
-    : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+    : d.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
 };
 
 export default function LerwaDeliveryApp() {
@@ -100,7 +94,9 @@ export default function LerwaDeliveryApp() {
   const [logoError, setLogoError] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [earningOpen, setEarningOpen] = useState(false);
-  const [earningFilter, setEarningFilter] = useState<"today" | "7days" | "date">("today");
+  const [earningFilter, setEarningFilter] = useState<"today" | "7days" | "date">(
+    "today"
+  );
   const [earningFrom, setEarningFrom] = useState("2026-06-09");
   const [earningTo, setEarningTo] = useState("2026-12-09");
 
@@ -123,7 +119,9 @@ export default function LerwaDeliveryApp() {
   const [activeTab, setActiveTab] = useState<TabType>("recent");
   const [codModalOpen, setCodModalOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyFilter, setHistoryFilter] = useState<"today" | "7days" | "date">("today");
+  const [historyFilter, setHistoryFilter] = useState<"today" | "7days" | "date">(
+    "today"
+  );
   const [historyFrom, setHistoryFrom] = useState("2026-06-09");
   const [historyTo, setHistoryTo] = useState("2026-12-09");
 
@@ -176,7 +174,11 @@ export default function LerwaDeliveryApp() {
   }, []);
 
   useEffect(() => {
-    if (partner) fetchOrders();
+    if (!partner) return;
+    fetchOrders();
+    const poll = setInterval(() => {
+      fetchOrders();
+    }, 8000);
     const timer = setInterval(() => {
       const localDay = getSafeTodayStr();
       const sStr = getSafeSixMonthsAgoStr();
@@ -189,12 +191,18 @@ export default function LerwaDeliveryApp() {
         return prev;
       });
     }, 15000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(poll);
+      clearInterval(timer);
+    };
   }, [partner]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+      if (
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(e.target as Node)
+      ) {
         setProfileOpen(false);
       }
     };
@@ -217,25 +225,47 @@ export default function LerwaDeliveryApp() {
   };
 
   const isDeliveryCancelled = (statusRaw: string) => {
-    const s = String(statusRaw || "").toLowerCase().trim();
-    return CANCELLED_STATUSES.has(s) || s.includes("cancel") || s.includes("reject");
+    const s = String(statusRaw || "")
+      .toLowerCase()
+      .trim();
+    return (
+      CANCELLED_STATUSES.has(s) || s.includes("cancel") || s.includes("reject")
+    );
   };
 
+  // Pickup is considered done ONLY once confirmed via Delivery App pickup step or already delivered/returned
   const isPickupCompleted = (order: any) => {
     const idStr = String(order.id);
     if (pickupDoneIds.includes(idStr)) return true;
     if (order.picked_up_at || order.pickup_confirmed) return true;
-    const s = String(order.status || "").toLowerCase().trim();
-    if (PICKUP_PENDING_STATUSES.has(s)) return false;
-    return DISPATCHED_STATUSES.has(s) || s === "delivered" || s === "returned_to_shop";
+    const stage = String(order.qr_stage || "")
+      .toUpperCase()
+      .trim();
+    if (stage === "OUT_FOR_DELIVERY" || stage === "DELIVERED") return true;
+    const s = String(order.status || "")
+      .toLowerCase()
+      .trim();
+    return (
+      s === "out_for_delivery" ||
+      s === "out for delivery" ||
+      s === "delivered" ||
+      s === "returned_to_shop" ||
+      s === "picked_up_return"
+    );
   };
 
   const getBucket = (order: any) => {
-    const s = String(order?.status || "").toLowerCase().trim();
+    const s = String(order?.status || "")
+      .toLowerCase()
+      .trim();
     if (!s) return "pickup";
     if (isDeliveryCancelled(s)) return "cancelled";
     if (s === "delivered" || s === "returned_to_shop") return "delivered";
-    if (s.includes("return") || s.includes("exchange") || s === "picked_up_return") {
+    if (
+      s.includes("return") ||
+      s.includes("exchange") ||
+      s === "picked_up_return"
+    ) {
       return "return_exchange";
     }
     if (DISPATCHED_STATUSES.has(s) && isPickupCompleted(order)) return "out";
@@ -248,7 +278,10 @@ export default function LerwaDeliveryApp() {
   };
 
   const isCodOrder = (o: any) => {
-    return !o.payment_method || String(o.payment_method).toLowerCase().includes("cod");
+    return (
+      !o.payment_method ||
+      String(o.payment_method).toLowerCase().includes("cod")
+    );
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -310,14 +343,20 @@ export default function LerwaDeliveryApp() {
     if (!oldPwd.trim() || !newPwd.trim() || !confirmPwd.trim()) {
       setPwdFeedback({
         type: "err",
-        msg: lang === "hi" ? "कृपया तीनों बॉक्स भरें।" : "Please fill all three fields.",
+        msg:
+          lang === "hi"
+            ? "कृपया तीनों बॉक्स भरें।"
+            : "Please fill all three fields.",
       });
       return;
     }
     if (oldPwd.trim() !== String(partner?.password || "").trim()) {
       setPwdFeedback({
         type: "err",
-        msg: lang === "hi" ? "पुराना पासवर्ड गलत है!" : "Old password is incorrect!",
+        msg:
+          lang === "hi"
+            ? "पुराना पासवर्ड गलत है!"
+            : "Old password is incorrect!",
       });
       return;
     }
@@ -355,7 +394,10 @@ export default function LerwaDeliveryApp() {
     }
 
     const updatedPartner = { ...partner, password: newPwd.trim() };
-    localStorage.setItem("lerwa_delivery_partner", JSON.stringify(updatedPartner));
+    localStorage.setItem(
+      "lerwa_delivery_partner",
+      JSON.stringify(updatedPartner)
+    );
     setPartner(updatedPartner);
     setOldPwd("");
     setNewPwd("");
@@ -377,7 +419,9 @@ export default function LerwaDeliveryApp() {
     const targetOrder = orders.find((o) => String(o.id) === String(orderId));
     if (!targetOrder) return false;
 
-    const currentStatus = String(targetOrder.status || "").toLowerCase().trim();
+    const currentStatus = String(targetOrder.status || "")
+      .toLowerCase()
+      .trim();
     if (isDeliveryCancelled(currentStatus)) {
       setScanFeedback({
         type: "err",
@@ -389,7 +433,11 @@ export default function LerwaDeliveryApp() {
       return false;
     }
 
-    if (newStatus === "delivered" && !isPickupCompleted(targetOrder) && !markPickup) {
+    if (
+      newStatus === "delivered" &&
+      !isPickupCompleted(targetOrder) &&
+      !markPickup
+    ) {
       setScanFeedback({
         type: "err",
         msg:
@@ -404,7 +452,7 @@ export default function LerwaDeliveryApp() {
     const nowIso = new Date().toISOString();
     const qrToken = buildDeliveryQrPayload(String(orderId));
 
-    const payload: Record<string, any> = {
+    const localMeta: Record<string, any> = {
       status: newStatus,
       delivery_partner_id: partner?.id || null,
       delivery_partner_name: partner?.name || "",
@@ -412,27 +460,35 @@ export default function LerwaDeliveryApp() {
     };
 
     if (markPickup || DISPATCHED_STATUSES.has(newStatus)) {
-      payload.pickup_confirmed = true;
-      payload.picked_up_at = targetOrder.picked_up_at || nowIso;
-      payload.dispatched_at = nowIso;
-      payload.qr_stage = newStatus === "delivered" ? "DELIVERED" : "OUT_FOR_DELIVERY";
-      payload.delivery_qr_code = qrToken;
+      localMeta.pickup_confirmed = true;
+      localMeta.picked_up_at = targetOrder.picked_up_at || nowIso;
+      localMeta.dispatched_at = nowIso;
+      localMeta.qr_stage =
+        newStatus === "delivered" ? "DELIVERED" : "OUT_FOR_DELIVERY";
+      localMeta.delivery_qr_code = qrToken;
     }
 
     if (newStatus === "delivered") {
-      payload.pickup_confirmed = true;
-      payload.picked_up_at = targetOrder.picked_up_at || nowIso;
-      payload.delivered_at = nowIso;
-      payload.qr_stage = "DELIVERED";
-      setTodayIds((prev) => (prev.includes(orderId) ? prev : [...prev, orderId]));
+      localMeta.pickup_confirmed = true;
+      localMeta.picked_up_at = targetOrder.picked_up_at || nowIso;
+      localMeta.delivered_at = nowIso;
+      localMeta.qr_stage = "DELIVERED";
+      setTodayIds((prev) =>
+        prev.includes(orderId) ? prev : [...prev, orderId]
+      );
     }
 
     if (isDeliveryCancelled(newStatus)) {
-      payload.cancelled_at = nowIso;
-      payload.qr_stage = "CANCELLED";
+      localMeta.cancelled_at = nowIso;
+      localMeta.qr_stage = "CANCELLED";
     }
 
-    const { error } = await supabase.from("orders").update(payload).eq("id", orderId);
+    // Attempt full update first, then gracefully fall back to safe columns if schema lacks optional columns
+    const { error } = await supabase
+      .from("orders")
+      .update(localMeta)
+      .eq("id", orderId);
+
     if (error) {
       await supabase
         .from("orders")
@@ -445,7 +501,9 @@ export default function LerwaDeliveryApp() {
     }
 
     setOrders((prev) =>
-      prev.map((o) => (String(o.id) === String(orderId) ? { ...o, ...payload } : o))
+      prev.map((o) =>
+        String(o.id) === String(orderId) ? { ...o, ...localMeta } : o
+      )
     );
 
     setUpdatingId(null);
@@ -453,13 +511,15 @@ export default function LerwaDeliveryApp() {
     return true;
   };
 
-  // Step 1 popup confirm: Confirm Pickup -> updates pickup + Out for Delivery in DB & QR payload
   const handleConfirmPickupPopup = async (order: any) => {
     const idStr = String(order.id);
     const nextPickups = Array.from(new Set([...pickupDoneIds, idStr]));
     setPickupDoneIds(nextPickups);
     try {
-      localStorage.setItem("lerwa_picked_up_orders", JSON.stringify(nextPickups));
+      localStorage.setItem(
+        "lerwa_picked_up_orders",
+        JSON.stringify(nextPickups)
+      );
     } catch {}
 
     setScannedIds((prev) => (prev.includes(idStr) ? prev : [...prev, idStr]));
@@ -476,12 +536,14 @@ export default function LerwaDeliveryApp() {
                 0,
                 8
               )} पिकअप कन्फ़र्म और QR स्टेटस अपडेट हो गया — अब यह Out for Delivery है। अगली स्कैन पर सिर्फ़ डिलीवरी का ऑप्शन आएगा!`
-            : `#${idStr.slice(0, 8)} pickup & QR status updated to Out for Delivery!`,
+            : `#${idStr.slice(
+                0,
+                8
+              )} pickup & QR status updated to Out for Delivery!`,
       });
     }
   };
 
-  // Step 2 popup confirm: Confirm Delivery -> marks Delivered
   const handleConfirmDeliveryPopup = async (order: any) => {
     const idStr = String(order.id);
     const ok = await updateOrderStatus(order.id, "delivered", false);
@@ -520,7 +582,9 @@ export default function LerwaDeliveryApp() {
     const matched = pool.find((o) => {
       const idStr = String(o.id || "").toUpperCase();
       const shortId = idStr.slice(0, 8);
-      const orderNum = String(o.order_number || "").trim().toUpperCase();
+      const orderNum = String(o.order_number || "")
+        .trim()
+        .toUpperCase();
       return (
         idStr === verifiedOrderId ||
         shortId === verifiedOrderId ||
@@ -543,7 +607,9 @@ export default function LerwaDeliveryApp() {
 
     const matchedIdStr = String(matched.id);
     const bucket = getBucket(matched);
-    const s = String(matched.status || "").toLowerCase().trim();
+    const s = String(matched.status || "")
+      .toLowerCase()
+      .trim();
     const shortTag = `#${matchedIdStr.slice(0, 8)}`;
 
     if (bucket === "cancelled") {
@@ -557,7 +623,6 @@ export default function LerwaDeliveryApp() {
             : `Order (${shortTag}) is already Cancelled.`,
       });
     } else if (!isPickupCompleted(matched)) {
-      // First scan: pickup not done yet -> show ONLY "Confirm Pickup" popup
       setScannedOrderId(matched.id);
       setActiveTab("recent");
       setScanActionModal({ order: matched, step: "pickup" });
@@ -573,14 +638,17 @@ export default function LerwaDeliveryApp() {
         });
         return;
       }
-      // Second scan: pickup already updated -> show ONLY "Confirm Delivery" popup (no pickup option)
-      setScannedIds((prev) => (prev.includes(matchedIdStr) ? prev : [...prev, matchedIdStr]));
+      setScannedIds((prev) =>
+        prev.includes(matchedIdStr) ? prev : [...prev, matchedIdStr]
+      );
       setScannedOrderId(matched.id);
       setActiveTab("recent");
       setScanActionModal({ order: matched, step: "delivery" });
       setScanFeedback(null);
     } else if (bucket === "return_exchange") {
-      setScannedIds((prev) => (prev.includes(matchedIdStr) ? prev : [...prev, matchedIdStr]));
+      setScannedIds((prev) =>
+        prev.includes(matchedIdStr) ? prev : [...prev, matchedIdStr]
+      );
       setScannedOrderId(matched.id);
       setActiveTab("return_exchange");
       setScanFeedback({
@@ -588,7 +656,9 @@ export default function LerwaDeliveryApp() {
         msg:
           lang === "hi"
             ? `रिटर्न/एक्सचेंज ऑर्डर (${shortTag}) मिला — ${
-                s === "picked_up_return" ? "दुकान पर जमा करें" : "कस्टमर से पिकअप करें"
+                s === "picked_up_return"
+                  ? "दुकान पर जमा करें"
+                  : "कस्टमर से पिकअप करें"
               }।`
             : `Return/Exchange order (${shortTag}) found.`,
       });
@@ -683,7 +753,9 @@ export default function LerwaDeliveryApp() {
   };
 
   const buildWhatsAppLink = (order: any) => {
-    const rawPhone = String(order.customer_phone || order.phone || "").replace(/\D/g, "");
+    const rawPhone = String(
+      order.customer_phone || order.phone || ""
+    ).replace(/\D/g, "");
     const fullPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
     const shortId = String(order.id || "").slice(0, 8);
     const custName = order.customer_name || "Customer";
@@ -705,7 +777,8 @@ export default function LerwaDeliveryApp() {
     return orders.filter((o) => {
       const idStr = String(o.id);
       const wasScanned =
-        scannedIds.includes(idStr) || String(o.id) === String(scannedOrderId || "");
+        scannedIds.includes(idStr) ||
+        String(o.id) === String(scannedOrderId || "");
       const b = getBucket(o);
       if (b === "out") {
         return isAssignedToCurrentPartner(o) || wasScanned;
@@ -744,7 +817,8 @@ export default function LerwaDeliveryApp() {
 
   const todayDeliveredOrders = useMemo(() => {
     return allDelivered.filter(
-      (o) => todayIds.includes(o.id) || (todayKey && getOrderDay(o) === todayKey)
+      (o) =>
+        todayIds.includes(o.id) || (todayKey && getOrderDay(o) === todayKey)
     );
   }, [allDelivered, todayIds, todayKey]);
 
@@ -797,7 +871,14 @@ export default function LerwaDeliveryApp() {
     return allDelivered.filter((o) =>
       filterByRange(getOrderDay(o), historyFilter, historyFrom, historyTo)
     );
-  }, [allDelivered, historyFilter, historyFrom, historyTo, todayKey, sixMonthsMinKey]);
+  }, [
+    allDelivered,
+    historyFilter,
+    historyFrom,
+    historyTo,
+    todayKey,
+    sixMonthsMinKey,
+  ]);
 
   const perDeliveryRate = Number(partner?.earning_per_delivery || 25);
   const perReturnRate = Number(partner?.earning_per_return || 20);
@@ -851,7 +932,14 @@ export default function LerwaDeliveryApp() {
     return earningHistoryRows.filter((r) =>
       filterByRange(r.day, earningFilter, earningFrom, earningTo)
     );
-  }, [earningHistoryRows, earningFilter, earningFrom, earningTo, todayKey, sixMonthsMinKey]);
+  }, [
+    earningHistoryRows,
+    earningFilter,
+    earningFrom,
+    earningTo,
+    todayKey,
+    sixMonthsMinKey,
+  ]);
 
   const totalEarningDisplay = useMemo(() => {
     return filteredEarningRows.reduce((sum, r) => sum + r.amount, 0);
@@ -899,7 +987,9 @@ export default function LerwaDeliveryApp() {
                 LS
               </div>
             )}
-            <h1 className="text-xl font-black tracking-tight text-slate-900 pt-2">LERWA STORE</h1>
+            <h1 className="text-xl font-black tracking-tight text-slate-900 pt-2">
+              LERWA STORE
+            </h1>
             <p className="text-xs text-slate-500 font-medium">
               {lang === "hi"
                 ? "डिलीवरी पार्टनर लॉगिन (मोबाइल नंबर और पासवर्ड)"
@@ -1051,13 +1141,19 @@ export default function LerwaDeliveryApp() {
                       {lang === "hi" ? "डिलीवरी बॉय" : "DELIVERY BOY"}
                     </span>
                     <span className="text-[10px] font-mono font-bold text-slate-500">
-                      ID: #{String(partner?.partner_code || partner?.id || "").slice(0, 8)}
+                      ID: #
+                      {String(partner?.partner_code || partner?.id || "").slice(
+                        0,
+                        8
+                      )}
                     </span>
                   </div>
                   <div className="font-black text-sm text-slate-900 pt-1">
                     {partner?.name || "Delivery Partner"}
                   </div>
-                  <div className="text-xs font-bold text-slate-600">{partner?.phone || "-"}</div>
+                  <div className="text-xs font-bold text-slate-600">
+                    {partner?.phone || "-"}
+                  </div>
                 </div>
 
                 <div className="border-t border-slate-100 pt-2">
@@ -1069,18 +1165,25 @@ export default function LerwaDeliveryApp() {
                     }}
                     className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer transition"
                   >
-                    <span>{lang === "hi" ? "पासवर्ड बदलें" : "Change Password"}</span>
+                    <span>
+                      {lang === "hi" ? "पासवर्ड बदलें" : "Change Password"}
+                    </span>
                     <span>{showChangePwd ? "▲" : "▼"}</span>
                   </button>
 
                   {showChangePwd && (
-                    <form onSubmit={handleChangePassword} className="mt-2.5 space-y-2">
+                    <form
+                      onSubmit={handleChangePassword}
+                      className="mt-2.5 space-y-2"
+                    >
                       <div className="relative">
                         <input
                           type={showOldPwd ? "text" : "password"}
                           value={oldPwd}
                           onChange={(e) => setOldPwd(e.target.value)}
-                          placeholder={lang === "hi" ? "पुराना पासवर्ड" : "Old Password"}
+                          placeholder={
+                            lang === "hi" ? "पुराना पासवर्ड" : "Old Password"
+                          }
                           className="w-full px-3 py-2 pr-9 rounded-xl bg-slate-50 border border-slate-300 text-xs font-semibold focus:outline-none focus:border-amber-500"
                         />
                         <button
@@ -1097,7 +1200,9 @@ export default function LerwaDeliveryApp() {
                           type={showNewPwd ? "text" : "password"}
                           value={newPwd}
                           onChange={(e) => setNewPwd(e.target.value)}
-                          placeholder={lang === "hi" ? "नया पासवर्ड" : "New Password"}
+                          placeholder={
+                            lang === "hi" ? "नया पासवर्ड" : "New Password"
+                          }
                           className="w-full px-3 py-2 pr-9 rounded-xl bg-slate-50 border border-slate-300 text-xs font-semibold focus:outline-none focus:border-amber-500"
                         />
                         <button
@@ -1235,7 +1340,9 @@ export default function LerwaDeliveryApp() {
               type="text"
               value={scanInput}
               onChange={(e) => setScanInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && processScanOrId(scanInput)}
+              onKeyDown={(e) =>
+                e.key === "Enter" && processScanOrId(scanInput)
+              }
               placeholder={
                 lang === "hi"
                   ? "LERWA_DELIVERY_QR कोड डालें..."
@@ -1278,7 +1385,9 @@ export default function LerwaDeliveryApp() {
                   : "bg-amber-50/60 border-amber-200"
               }`}
             >
-              <div className="text-2xl font-black text-slate-900">{recentOrders.length}</div>
+              <div className="text-2xl font-black text-slate-900">
+                {recentOrders.length}
+              </div>
               <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
                 {lang === "hi" ? "रीसेंट ऑर्डर" : "RECENT ORDERS"}
               </div>
@@ -1299,7 +1408,9 @@ export default function LerwaDeliveryApp() {
                 <span className="text-2xl font-black text-slate-900">
                   {todayDeliveredOrders.length}
                 </span>
-                <span className="text-xs font-black text-emerald-800">₹{codCollected}</span>
+                <span className="text-xs font-black text-emerald-800">
+                  ₹{codCollected}
+                </span>
               </div>
               <div className="text-[11px] font-extrabold text-slate-700 mt-0.5">
                 {lang === "hi" ? "डिलीवर व COD हिसाब" : "DELIVERED & COD"}
@@ -1360,9 +1471,12 @@ export default function LerwaDeliveryApp() {
               const amount = o.total_amount || o.price || 0;
               const isCod = isCodOrder(o);
               const custPhone = o.customer_phone || o.phone || "";
-              const s = String(o.status || "").toLowerCase().trim();
+              const s = String(o.status || "")
+                .toLowerCase()
+                .trim();
               const isExchange = s.includes("exchange");
-              const isDispatchedReady = DISPATCHED_STATUSES.has(s) && isPickupCompleted(o);
+              const isDispatchedReady =
+                DISPATCHED_STATUSES.has(s) && isPickupCompleted(o);
 
               return (
                 <div
@@ -1386,7 +1500,8 @@ export default function LerwaDeliveryApp() {
                         {o.product_name || o.title || "Garment Order"}
                       </h3>
                       <div className="text-xs text-slate-700 font-bold mt-0.5">
-                        {lang === "hi" ? "मात्रा (Qty):" : "Qty:"} {o.quantity || 1}
+                        {lang === "hi" ? "मात्रा (Qty):" : "Qty:"}{" "}
+                        {o.quantity || 1}
                       </div>
                     </div>
 
@@ -1453,7 +1568,11 @@ export default function LerwaDeliveryApp() {
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         onClick={async () => {
-                          const ok = await updateOrderStatus(o.id, "delivered", false);
+                          const ok = await updateOrderStatus(
+                            o.id,
+                            "delivered",
+                            false
+                          );
                           if (ok) {
                             if (String(scannedOrderId) === String(o.id)) {
                               setScannedOrderId(null);
@@ -1473,7 +1592,11 @@ export default function LerwaDeliveryApp() {
 
                       <button
                         onClick={async () => {
-                          const ok = await updateOrderStatus(o.id, "cancelled", false);
+                          const ok = await updateOrderStatus(
+                            o.id,
+                            "cancelled",
+                            false
+                          );
                           if (ok) {
                             setActiveTab("cancelled");
                           }
@@ -1494,7 +1617,9 @@ export default function LerwaDeliveryApp() {
                     <>
                       {s === "picked_up_return" ? (
                         <button
-                          onClick={() => updateOrderStatus(o.id, "returned_to_shop", false)}
+                          onClick={() =>
+                            updateOrderStatus(o.id, "returned_to_shop", false)
+                          }
                           disabled={updatingId === o.id}
                           className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs cursor-pointer shadow-xs"
                         >
@@ -1506,7 +1631,9 @@ export default function LerwaDeliveryApp() {
                         </button>
                       ) : (
                         <button
-                          onClick={() => updateOrderStatus(o.id, "picked_up_return", false)}
+                          onClick={() =>
+                            updateOrderStatus(o.id, "picked_up_return", false)
+                          }
                           disabled={updatingId === o.id}
                           className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs cursor-pointer shadow-xs"
                         >
@@ -1572,8 +1699,16 @@ export default function LerwaDeliveryApp() {
               <div className="text-xs font-mono font-black text-slate-500">
                 #{String(scanActionModal.order.id).slice(0, 8)} •{" "}
                 {isCodOrder(scanActionModal.order)
-                  ? `COD ₹${scanActionModal.order.total_amount || scanActionModal.order.price || 0}`
-                  : `PAID ₹${scanActionModal.order.total_amount || scanActionModal.order.price || 0}`}
+                  ? `COD ₹${
+                      scanActionModal.order.total_amount ||
+                      scanActionModal.order.price ||
+                      0
+                    }`
+                  : `PAID ₹${
+                      scanActionModal.order.total_amount ||
+                      scanActionModal.order.price ||
+                      0
+                    }`}
               </div>
               <h3 className="text-base font-black text-slate-900">
                 {scanActionModal.order.product_name ||
@@ -1801,7 +1936,8 @@ export default function LerwaDeliveryApp() {
                   >
                     <div>
                       <div className="font-black text-slate-900">
-                        #{String(o.id).slice(0, 8)} • {isCodOrder(o) ? "COD" : "Prepaid"}
+                        #{String(o.id).slice(0, 8)} •{" "}
+                        {isCodOrder(o) ? "COD" : "Prepaid"}
                       </div>
                       <div className="text-[11px] text-slate-600">
                         {o.product_name || o.title || "Garment Order"}
@@ -1840,14 +1976,17 @@ export default function LerwaDeliveryApp() {
                 <div className="text-[11px] font-bold text-amber-300">
                   {lang === "hi" ? "कुल कमाई" : "Total Earning"}
                 </div>
-                <div className="text-2xl font-black mt-0.5">₹{totalEarningDisplay}</div>
+                <div className="text-2xl font-black mt-0.5">
+                  ₹{totalEarningDisplay}
+                </div>
               </div>
               <div className="text-right text-[11px] text-slate-300 font-semibold">
                 <div>
                   {lang === "hi" ? "डिलीवरी:" : "Delivery:"} ₹{perDeliveryRate}
                 </div>
                 <div>
-                  {lang === "hi" ? "रिटर्न/एक्सचेंज:" : "Return/Ex:"} ₹{perReturnRate}
+                  {lang === "hi" ? "रिटर्न/एक्सचेंज:" : "Return/Ex:"} ₹
+                  {perReturnRate}
                 </div>
               </div>
             </div>
@@ -1948,7 +2087,9 @@ export default function LerwaDeliveryApp() {
                       <div className="font-black text-slate-900">
                         {row.orderShortId} • {row.typeLabel}
                       </div>
-                      <div className="text-[11px] text-slate-600">{row.title}</div>
+                      <div className="text-[11px] text-slate-600">
+                        {row.title}
+                      </div>
                       <div className="text-[10px] font-bold text-slate-400">
                         {row.dateLabel}
                       </div>
