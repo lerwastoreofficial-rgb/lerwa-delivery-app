@@ -1,4 +1,4 @@
-"use client";
+ï»¿"use client";
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { supabase } from "../lib/supabase";
@@ -570,11 +570,11 @@ export default function LerwaDeliveryApp() {
             ? `#${idStr.slice(
                 0,
                 8
-              )} ????? ???????? ?? ?????? ????? ??? ???? ??? — ?????? ?? ??? ?? Out for Delivery ????? ?? ??? ??!`
+              )} ????? ???????? ?? ?????? ????? ??? ???? ??? ï¿½ ?????? ?? ??? ?? Out for Delivery ????? ?? ??? ??!`
             : `#${idStr.slice(
                 0,
                 8
-              )} pickup confirmed — added to Recent Orders & synced to Customer App!`,
+              )} pickup confirmed ï¿½ added to Recent Orders & synced to Customer App!`,
       });
     }
   };
@@ -622,8 +622,8 @@ export default function LerwaDeliveryApp() {
             type: "err",
             msg:
               lang === "hi"
-                ? "????? ?????? ???? ???? — ???? ??? ??????? QR ??? ????? Scan / Check ??????"
-                : "Camera permission unavailable — enter valid delivery QR and click Scan / Check.",
+                ? "????? ?????? ???? ???? ï¿½ ???? ??? ??????? QR ??? ????? Scan / Check ??????"
+                : "Camera permission unavailable ï¿½ enter valid delivery QR and click Scan / Check.",
           });
           setScannerOpen(false);
         });
@@ -633,8 +633,8 @@ export default function LerwaDeliveryApp() {
           type: "err",
           msg:
             lang === "hi"
-              ? "????? ?????? ??? ???? ?? ??? — ???? ??? ??????? QR ??? ????? Scan / Check ??????"
-              : "Camera scanner unavailable — enter valid delivery QR and click Scan / Check.",
+              ? "????? ?????? ??? ???? ?? ??? ï¿½ ???? ??? ??????? QR ??? ????? Scan / Check ??????"
+              : "Camera scanner unavailable ï¿½ enter valid delivery QR and click Scan / Check.",
         });
         setScannerOpen(false);
       });
@@ -927,7 +927,7 @@ export default function LerwaDeliveryApp() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½"
                   className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-slate-50 border border-slate-300 text-sm font-semibold focus:outline-none focus:border-amber-500"
                 />
                 <button
@@ -1183,7 +1183,7 @@ export default function LerwaDeliveryApp() {
               {lang === "hi" ? "??????? ???????" : "DELIVERY PARTNER"}
             </div>
             <div className="font-black text-sm text-slate-900">
-              {partner.name} • {partner.phone || "-"}
+              {partner.name} ï¿½ {partner.phone || "-"}
             </div>
           </div>
           <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-black">
@@ -1596,7 +1596,7 @@ export default function LerwaDeliveryApp() {
 
             <div className="space-y-1.5">
               <div className="text-xs font-mono font-black text-slate-500">
-                #{String(scanActionModal.order.id).slice(0, 8)} •{" "}
+                #{String(scanActionModal.order.id).slice(0, 8)} ï¿½{" "}
                 {isCodOrder(scanActionModal.order)
                   ? `COD ?${
                       scanActionModal.order.total_amount ||
@@ -1835,7 +1835,7 @@ export default function LerwaDeliveryApp() {
                   >
                     <div>
                       <div className="font-black text-slate-900">
-                        #{String(o.id).slice(0, 8)} •{" "}
+                        #{String(o.id).slice(0, 8)} ï¿½{" "}
                         {isCodOrder(o) ? "COD" : "Prepaid"}
                       </div>
                       <div className="text-[11px] text-slate-600">
@@ -1984,7 +1984,7 @@ export default function LerwaDeliveryApp() {
                   >
                     <div>
                       <div className="font-black text-slate-900">
-                        {row.orderShortId} • {row.typeLabel}
+                        {row.orderShortId} ï¿½ {row.typeLabel}
                       </div>
                       <div className="text-[11px] text-slate-600">
                         {row.title}
