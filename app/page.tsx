@@ -128,6 +128,7 @@ export default function LerwaDeliveryApp() {
   const [scannedOrderId, setScannedOrderId] = useState<string | null>(null);
   const [scannedIds, setScannedIds] = useState<string[]>([]);
   const [pickupDoneIds, setPickupDoneIds] = useState<string[]>([]);
+  const [recentOutIds, setRecentOutIds] = useState<string[]>([]);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [todayIds, setTodayIds] = useState<string[]>([]);
   const [todayKey, setTodayKey] = useState("2026-12-09");
@@ -146,6 +147,12 @@ export default function LerwaDeliveryApp() {
   } | null>(null);
   const scannerRef = useRef<any>(null);
   const scanLockRef = useRef<boolean>(false);
+
+  const persistList = (key: string, ids: string[]) => {
+    try {
+      localStorage.setItem(key, JSON.stringify(Array.from(new Set(ids))));
+    } catch {}
+  };
 
   useEffect(() => {
     const tStr = getSafeTodayStr();
@@ -169,6 +176,22 @@ export default function LerwaDeliveryApp() {
       if (savedPickups) {
         const parsed = JSON.parse(savedPickups);
         if (Array.isArray(parsed)) setPickupDoneIds(parsed.map(String));
+      }
+    } catch {}
+
+    try {
+      const savedRecentOut = localStorage.getItem("lerwa_recent_out_orders");
+      if (savedRecentOut) {
+        const parsed = JSON.parse(savedRecentOut);
+        if (Array.isArray(parsed)) setRecentOutIds(parsed.map(String));
+      }
+    } catch {}
+
+    try {
+      const savedToday = localStorage.getItem(`lerwa_today_delivered_${tStr}`);
+      if (savedToday) {
+        const parsed = JSON.parse(savedToday);
+        if (Array.isArray(parsed)) setTodayIds(parsed.map(String));
       }
     } catch {}
   }, []);
@@ -233,7 +256,6 @@ export default function LerwaDeliveryApp() {
     );
   };
 
-  // Pickup is considered done ONLY once confirmed via Delivery App pickup step or already delivered/returned
   const isPickupCompleted = (order: any) => {
     const idStr = String(order.id);
     if (pickupDoneIds.includes(idStr)) return true;
@@ -278,10 +300,21 @@ export default function LerwaDeliveryApp() {
   };
 
   const isCodOrder = (o: any) => {
-    return (
-      !o.payment_method ||
-      String(o.payment_method).toLowerCase().includes("cod")
-    );
+    const pm = String(o.payment_method || o.payment_type || "")
+      .toLowerCase()
+      .trim();
+    if (!pm) return true;
+    if (
+      pm.includes("paid") ||
+      pm.includes("online") ||
+      pm.includes("prepaid") ||
+      pm.includes("upi") ||
+      pm.includes("card") ||
+      pm.includes("razorpay")
+    ) {
+      return false;
+    }
+    return pm.includes("cod") || pm.includes("cash");
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -416,7 +449,8 @@ export default function LerwaDeliveryApp() {
     newStatus: string,
     markPickup = false
   ): Promise<boolean> => {
-    const targetOrder = orders.find((o) => String(o.id) === String(orderId));
+    const idStr = String(orderId);
+    const targetOrder = orders.find((o) => String(o.id) === idStr);
     if (!targetOrder) return false;
 
     const currentStatus = String(targetOrder.status || "")
@@ -448,9 +482,10 @@ export default function LerwaDeliveryApp() {
       return false;
     }
 
-    setUpdatingId(orderId);
+    setUpdatingId(idStr);
     const nowIso = new Date().toISOString();
-    const qrToken = buildDeliveryQrPayload(String(orderId));
+    const todayStr = getSafeTodayStr();
+    const qrToken = buildDeliveryQrPayload(idStr);
 
     const localMeta: Record<string, any> = {
       status: newStatus,
@@ -466,6 +501,10 @@ export default function LerwaDeliveryApp() {
       localMeta.qr_stage =
         newStatus === "delivered" ? "DELIVERED" : "OUT_FOR_DELIVERY";
       localMeta.delivery_qr_code = qrToken;
+
+      const nextRecentOut = Array.from(new Set([...recentOutIds, idStr]));
+      setRecentOutIds(nextRecentOut);
+      persistList("lerwa_recent_out_orders", nextRecentOut);
     }
 
     if (newStatus === "delivered") {
@@ -473,17 +512,26 @@ export default function LerwaDeliveryApp() {
       localMeta.picked_up_at = targetOrder.picked_up_at || nowIso;
       localMeta.delivered_at = nowIso;
       localMeta.qr_stage = "DELIVERED";
-      setTodayIds((prev) =>
-        prev.includes(orderId) ? prev : [...prev, orderId]
-      );
+
+      const filteredRecent = recentOutIds.filter((x) => x !== idStr);
+      setRecentOutIds(filteredRecent);
+      persistList("lerwa_recent_out_orders", filteredRecent);
+
+      const nextToday = Array.from(new Set([...todayIds, idStr]));
+      setTodayIds(nextToday);
+      persistList(`lerwa_today_delivered_${todayStr}`, nextToday);
     }
 
     if (isDeliveryCancelled(newStatus)) {
       localMeta.cancelled_at = nowIso;
       localMeta.qr_stage = "CANCELLED";
+
+      const filteredRecent = recentOutIds.filter((x) => x !== idStr);
+      setRecentOutIds(filteredRecent);
+      persistList("lerwa_recent_out_orders", filteredRecent);
     }
 
-    // Attempt full update first, then gracefully fall back to safe columns if schema lacks optional columns
+    // Primary update so Customer App & Delivery App share the exact status in Supabase
     const { error } = await supabase
       .from("orders")
       .update(localMeta)
@@ -501,9 +549,7 @@ export default function LerwaDeliveryApp() {
     }
 
     setOrders((prev) =>
-      prev.map((o) =>
-        String(o.id) === String(orderId) ? { ...o, ...localMeta } : o
-      )
+      prev.map((o) => (String(o.id) === idStr ? { ...o, ...localMeta } : o))
     );
 
     setUpdatingId(null);
@@ -515,12 +561,7 @@ export default function LerwaDeliveryApp() {
     const idStr = String(order.id);
     const nextPickups = Array.from(new Set([...pickupDoneIds, idStr]));
     setPickupDoneIds(nextPickups);
-    try {
-      localStorage.setItem(
-        "lerwa_picked_up_orders",
-        JSON.stringify(nextPickups)
-      );
-    } catch {}
+    persistList("lerwa_picked_up_orders", nextPickups);
 
     setScannedIds((prev) => (prev.includes(idStr) ? prev : [...prev, idStr]));
     const ok = await updateOrderStatus(order.id, "out_for_delivery", true);
@@ -535,11 +576,11 @@ export default function LerwaDeliveryApp() {
             ? `#${idStr.slice(
                 0,
                 8
-              )} पिकअप कन्फ़र्म और QR स्टेटस अपडेट हो गया — अब यह Out for Delivery है। अगली स्कैन पर सिर्फ़ डिलीवरी का ऑप्शन आएगा!`
+              )} पिकअप कन्फ़र्म और रीसेंट लिस्ट में जुड़ गया — कस्टमर ऐप में भी Out for Delivery अपडेट हो गया है!`
             : `#${idStr.slice(
                 0,
                 8
-              )} pickup & QR status updated to Out for Delivery!`,
+              )} pickup confirmed — added to Recent Orders & synced to Customer App!`,
       });
     }
   };
@@ -557,8 +598,14 @@ export default function LerwaDeliveryApp() {
         type: "ok",
         msg:
           lang === "hi"
-            ? `#${idStr.slice(0, 8)} सफलतापूर्वक डिलीवर हो गया!`
-            : `#${idStr.slice(0, 8)} marked Delivered!`,
+            ? `#${idStr.slice(
+                0,
+                8
+              )} डिलीवर कन्फ़र्म हो गया — डिलीवर/COD काउंट और कस्टमर ऐप दोनों अपडेट हो गए!`
+            : `#${idStr.slice(
+                0,
+                8
+              )} delivered — COD count & Customer App updated!`,
       });
     }
   };
@@ -773,19 +820,21 @@ export default function LerwaDeliveryApp() {
     return `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`;
   };
 
+  // Persists across app close/reopen via recentOutIds + Supabase out_for_delivery state
   const recentOrders = useMemo(() => {
     return orders.filter((o) => {
       const idStr = String(o.id);
+      const b = getBucket(o);
+      if (b !== "out") return false;
+      const inPersistedRecent = recentOutIds.includes(idStr);
       const wasScanned =
         scannedIds.includes(idStr) ||
         String(o.id) === String(scannedOrderId || "");
-      const b = getBucket(o);
-      if (b === "out") {
-        return isAssignedToCurrentPartner(o) || wasScanned;
-      }
-      return false;
+      return (
+        isAssignedToCurrentPartner(o) || inPersistedRecent || wasScanned
+      );
     });
-  }, [orders, scannedIds, scannedOrderId, partner, pickupDoneIds]);
+  }, [orders, scannedIds, scannedOrderId, partner, pickupDoneIds, recentOutIds]);
 
   const returnExchangeOrders = useMemo(() => {
     return orders.filter(
@@ -810,16 +859,20 @@ export default function LerwaDeliveryApp() {
   }, [orders, partner, scannedIds, pickupDoneIds]);
 
   const allDelivered = useMemo(() => {
-    return orders.filter(
-      (o) => getBucket(o) === "delivered" && isAssignedToCurrentPartner(o)
-    );
-  }, [orders, partner, pickupDoneIds]);
+    return orders.filter((o) => {
+      if (getBucket(o) !== "delivered") return false;
+      const idStr = String(o.id);
+      return isAssignedToCurrentPartner(o) || todayIds.includes(idStr);
+    });
+  }, [orders, partner, pickupDoneIds, todayIds]);
 
   const todayDeliveredOrders = useMemo(() => {
-    return allDelivered.filter(
-      (o) =>
-        todayIds.includes(o.id) || (todayKey && getOrderDay(o) === todayKey)
-    );
+    return allDelivered.filter((o) => {
+      const idStr = String(o.id);
+      if (todayIds.includes(idStr)) return true;
+      const day = getOrderDay(o);
+      return Boolean(todayKey && day === todayKey);
+    });
   }, [allDelivered, todayIds, todayKey]);
 
   const todayCodDeliveredCount = useMemo(() => {
@@ -839,7 +892,9 @@ export default function LerwaDeliveryApp() {
   const codCollected = todayDeliveredOrders.reduce((sum, o) => {
     const s = String(o.status || "").toLowerCase();
     if (s === "returned_to_shop") return sum;
-    return isCodOrder(o) ? sum + Number(o.total_amount || o.price || 0) : sum;
+    return isCodOrder(o)
+      ? sum + Number(o.total_amount || o.price || 0)
+      : sum;
   }, 0);
 
   const filterByRange = (
