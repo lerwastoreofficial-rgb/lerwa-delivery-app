@@ -446,11 +446,7 @@ export default function LerwaDeliveryApp() {
 
     const { data: updatedRows, error } = await supabase
       .from("orders")
-      .update({
-        status: newStatus,
-        delivery_partner_id: partner?.id || null,
-        delivery_partner_name: partner?.name || "",
-      })
+      .update({ status: newStatus })
       .eq("id", orderId)
       .select();
 
