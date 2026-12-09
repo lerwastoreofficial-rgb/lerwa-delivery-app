@@ -855,22 +855,9 @@ export default function LerwaDeliveryApp() {
     });
   }, [orders, partner, scannedIds, pickupDoneIds]);
 
-  const allDelivered = useMemo(() => {
-    return orders.filter((o) => {
-      if (getBucket(o) !== "delivered") return false;
-      const idStr = String(o.id);
-      return isAssignedToCurrentPartner(o) || todayIds.includes(idStr);
-    });
-  }, [orders, partner, pickupDoneIds, todayIds]);
+  const allDelivered = useMemo(() => { return orders.filter((o) => getBucket(o) === "delivered"); }, [orders, pickupDoneIds]);
 
-  const todayDeliveredOrders = useMemo(() => {
-    return allDelivered.filter((o) => {
-      const idStr = String(o.id);
-      if (todayIds.includes(idStr)) return true;
-      const day = getOrderDay(o);
-      return Boolean(todayKey && day === todayKey);
-    });
-  }, [allDelivered, todayIds, todayKey]);
+  const todayDeliveredOrders = useMemo(() => { return allDelivered.filter((o) => { const idStr = String(o.id); if (todayIds.includes(idStr)) return true; const day = getOrderDay(o); return !day || (todayKey && day === todayKey); }); }, [allDelivered, todayIds, todayKey]);
 
   const todayCodDeliveredCount = useMemo(() => {
     return todayDeliveredOrders.filter((o) => isCodOrder(o)).length;
