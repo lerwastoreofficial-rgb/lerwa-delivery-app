@@ -49,12 +49,29 @@ const extractOrderCandidates = (rawCode: string): string[] => {
   const trimmed = String(rawCode || "").trim();
   if (!trimmed) return [];
 
+  // Handle JSON QR payloads if any
+  try {
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      const parsed = JSON.parse(trimmed);
+      const jsonVals = [parsed.order_id, parsed.id, parsed.orderId, parsed.order_number]
+        .filter(Boolean)
+        .map((v) => String(v).trim().toUpperCase().replace(/^#/, ""));
+      if (jsonVals.length > 0) return Array.from(new Set(jsonVals));
+    }
+  } catch {}
+
+  // Handle URL QR payloads like https://.../order/ORD123 or ?order_id=...
+  const urlMatch = trimmed.match(/(?:order[_-]?id=|orders?\/)([a-zA-Z0-9-]+)/i);
+  const candidates = new Set<string>();
+  if (urlMatch && urlMatch[1]) {
+    candidates.add(urlMatch[1].toUpperCase().replace(/^#/, ""));
+  }
+
   const pipeParts = trimmed
-    .split("|")
+    .split(/[|\n,;]+/)
     .map((x) => x.trim())
     .filter(Boolean);
   const rawList = pipeParts.length > 1 ? pipeParts : [trimmed];
-  const candidates = new Set<string>();
 
   for (const item of rawList) {
     const afterColon = item.includes(":") ? item.split(":").pop() || item : item;
@@ -113,11 +130,16 @@ export default function LerwaDeliveryApp() {
 
   const [scannedOrderId, setScannedOrderId] = useState<string | null>(null);
   const [scannedIds, setScannedIds] = useState<string[]>([]);
-  const [pickupConfirmedIds, setPickupConfirmedIds] = useState<string[]>([]);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [todayIds, setTodayIds] = useState<string[]>([]);
   const [todayKey, setTodayKey] = useState("2026-12-09");
   const [sixMonthsMinKey, setSixMonthsMinKey] = useState("2026-06-09");
+
+  // Scan popup state: opens right after QR scan for either Pickup Confirmation or Delivery Confirmation
+  const [scanActionModal, setScanActionModal] = useState<{
+    order: any;
+    step: "pickup" | "delivery";
+  } | null>(null);
 
   const [scanInput, setScanInput] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -126,6 +148,7 @@ export default function LerwaDeliveryApp() {
     msg: string;
   } | null>(null);
   const scannerRef = useRef<any>(null);
+  const scanLockRef = useRef<boolean>(false);
 
   useEffect(() => {
     const tStr = getSafeTodayStr();
@@ -180,8 +203,10 @@ export default function LerwaDeliveryApp() {
       .from("orders")
       .select("*")
       .order("created_at", { ascending: false });
-    setOrders(Array.isArray(data) ? data : []);
+    const list = Array.isArray(data) ? data : [];
+    setOrders(list);
     setLoadingOrders(false);
+    return list;
   };
 
   const isDeliveryCancelled = (statusRaw: string) => {
@@ -256,6 +281,7 @@ export default function LerwaDeliveryApp() {
     setCodModalOpen(false);
     setHistoryOpen(false);
     setShowChangePwd(false);
+    setScanActionModal(null);
     setScannedOrderId(null);
     setScannedIds([]);
     setPartner(null);
@@ -348,8 +374,8 @@ export default function LerwaDeliveryApp() {
         type: "err",
         msg:
           lang === "hi"
-            ? "बिना पिकअप स्कैन / Out for Delivery हुए ऑर्डर डिलीवर नहीं हो सकता!"
-            : "Order cannot be delivered before pickup & Out for Delivery!",
+            ? "बिना पिकअप कन्फर्म / Out for Delivery हुए ऑर्डर डिलीवर नहीं हो सकता!"
+            : "Order cannot be delivered before pickup confirmation!",
       });
       return false;
     }
@@ -395,17 +421,15 @@ export default function LerwaDeliveryApp() {
     return true;
   };
 
-  const handlePickupToOutForDelivery = async (order: any) => {
+  // Step 1 popup confirm: Confirm Pickup -> automatically marks Out for Delivery
+  const handleConfirmPickupPopup = async (order: any) => {
     const idStr = String(order.id);
-    const alreadyPickedOnce = pickupConfirmedIds.includes(idStr);
-    if (!alreadyPickedOnce) {
-      setPickupConfirmedIds((prev) => [...prev, idStr]);
-    }
     setScannedIds((prev) => (prev.includes(idStr) ? prev : [...prev, idStr]));
     const ok = await updateOrderStatus(order.id, "out_for_delivery");
     if (ok) {
       setScannedOrderId(order.id);
       setActiveTab("recent");
+      setScanActionModal(null);
       setScanFeedback({
         type: "ok",
         msg:
@@ -413,8 +437,28 @@ export default function LerwaDeliveryApp() {
             ? `#${idStr.slice(
                 0,
                 8
-              )} पिकअप कन्फर्म हो गया और अब हर जगह Out for Delivery दिख रहा है!`
-            : `#${idStr.slice(0, 8)} pickup confirmed — marked Out for Delivery everywhere!`,
+              )} पिकअप कन्फर्म हो गया और अब आउट फॉर डिलीवरी (Out for Delivery) हो गया है!`
+            : `#${idStr.slice(0, 8)} pickup confirmed — marked Out for Delivery!`,
+      });
+    }
+  };
+
+  // Step 2 popup confirm: Confirm Delivery -> marks Delivered
+  const handleConfirmDeliveryPopup = async (order: any) => {
+    const idStr = String(order.id);
+    const ok = await updateOrderStatus(order.id, "delivered");
+    if (ok) {
+      if (String(scannedOrderId) === idStr) {
+        setScannedOrderId(null);
+      }
+      setActiveTab("delivered");
+      setScanActionModal(null);
+      setScanFeedback({
+        type: "ok",
+        msg:
+          lang === "hi"
+            ? `#${idStr.slice(0, 8)} सफलतापूर्वक डिलीवर हो गया!`
+            : `#${idStr.slice(0, 8)} marked Delivered!`,
       });
     }
   };
@@ -423,7 +467,11 @@ export default function LerwaDeliveryApp() {
     const candidates = extractOrderCandidates(rawCode);
     if (candidates.length === 0) return;
 
-    const matched = orders.find((o) => {
+    // Fetch latest order states from Supabase so QR state is always 100% up-to-date
+    const latestOrders = await fetchOrders();
+    const pool = latestOrders.length > 0 ? latestOrders : orders;
+
+    const matched = pool.find((o) => {
       const idStr = String(o.id || "").toUpperCase();
       const shortId = idStr.slice(0, 8);
       const orderNum = String(o.order_number || "").trim().toUpperCase();
@@ -450,14 +498,9 @@ export default function LerwaDeliveryApp() {
     }
 
     const matchedIdStr = String(matched.id);
-    setScannedIds((prev) => (prev.includes(matchedIdStr) ? prev : [...prev, matchedIdStr]));
-
     const bucket = getBucket(matched.status);
     const s = String(matched.status || "").toLowerCase().trim();
     const shortTag = `#${matchedIdStr.slice(0, 8)}`;
-    const prodInfo = `${matched.product_name || matched.title || "Item"} (Qty: ${
-      matched.quantity || 1
-    })`;
 
     if (bucket === "cancelled") {
       setScannedOrderId(matched.id);
@@ -466,21 +509,17 @@ export default function LerwaDeliveryApp() {
         type: "err",
         msg:
           lang === "hi"
-            ? `ऑर्डर (${shortTag}) कैंसिल सेक्शन में है।`
-            : `Order (${shortTag}) is in Cancelled orders.`,
+            ? `यह ऑर्डर (${shortTag}) पहले ही कैंसिल हो चुका है।`
+            : `Order (${shortTag}) is already Cancelled.`,
       });
     } else if (bucket === "pickup") {
+      // First scan: open "Confirm Pickup" popup
       setScannedOrderId(matched.id);
       setActiveTab("recent");
-      setScanFeedback({
-        type: "ok",
-        msg:
-          lang === "hi"
-            ? `QR स्कैन से ऑर्डर मिला (${shortTag}): ${prodInfo} — नीचे से पिकअप कन्फर्म करें।`
-            : `QR Scanned (${shortTag}): ${prodInfo} — confirm pickup below.`,
-      });
+      setScanActionModal({ order: matched, step: "pickup" });
+      setScanFeedback(null);
     } else if (bucket === "out") {
-      if (!isAssignedToCurrentPartner(matched)) {
+      if (matched.delivery_partner_id && !isAssignedToCurrentPartner(matched)) {
         setScanFeedback({
           type: "err",
           msg:
@@ -490,16 +529,14 @@ export default function LerwaDeliveryApp() {
         });
         return;
       }
+      // Second scan (pickup already completed): open "Confirm Delivery" popup (no pickup option)
+      setScannedIds((prev) => (prev.includes(matchedIdStr) ? prev : [...prev, matchedIdStr]));
       setScannedOrderId(matched.id);
       setActiveTab("recent");
-      setScanFeedback({
-        type: "ok",
-        msg:
-          lang === "hi"
-            ? `ऑर्डर (${shortTag}) Out for Delivery है — अब डिलीवर या कैंसिल कर सकते हैं!`
-            : `Order (${shortTag}) is Out for Delivery — ready to Deliver or Cancel!`,
-      });
+      setScanActionModal({ order: matched, step: "delivery" });
+      setScanFeedback(null);
     } else if (bucket === "return_exchange") {
+      setScannedIds((prev) => (prev.includes(matchedIdStr) ? prev : [...prev, matchedIdStr]));
       setScannedOrderId(matched.id);
       setActiveTab("return_exchange");
       setScanFeedback({
@@ -528,6 +565,7 @@ export default function LerwaDeliveryApp() {
 
   useEffect(() => {
     if (!scannerOpen) {
+      scanLockRef.current = false;
       if (scannerRef.current) {
         scannerRef.current.stop().catch(() => {});
         scannerRef.current = null;
@@ -536,6 +574,8 @@ export default function LerwaDeliveryApp() {
     }
 
     let cancelled = false;
+    scanLockRef.current = false;
+
     import("html5-qrcode")
       .then(({ Html5Qrcode }) => {
         if (cancelled) return;
@@ -543,8 +583,18 @@ export default function LerwaDeliveryApp() {
         scannerRef.current = qr;
         qr.start(
           { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 220, height: 220 } },
+          {
+            fps: 15,
+            qrbox: (viewfinderWidth, viewfinderHeight) => {
+              const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+              const size = Math.max(200, Math.floor(minEdge * 0.72));
+              return { width: size, height: size };
+            },
+            aspectRatio: 1.0,
+          },
           (decodedText) => {
+            if (scanLockRef.current) return;
+            scanLockRef.current = true;
             setScannerOpen(false);
             processScanOrId(decodedText);
           },
@@ -607,15 +657,13 @@ export default function LerwaDeliveryApp() {
     return `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`;
   };
 
+  // Only confirmed Out for Delivery orders appear in Recent Orders list
   const recentOrders = useMemo(() => {
     return orders.filter((o) => {
       const idStr = String(o.id);
       const wasScanned =
         scannedIds.includes(idStr) || String(o.id) === String(scannedOrderId || "");
       const b = getBucket(o.status);
-      if (b === "pickup") {
-        return wasScanned;
-      }
       if (b === "out") {
         return isAssignedToCurrentPartner(o) || wasScanned;
       }
@@ -1135,7 +1183,7 @@ export default function LerwaDeliveryApp() {
 
           {scannerOpen && (
             <div className="rounded-xl overflow-hidden border border-slate-300 bg-black">
-              <div id="lerwa-qr-reader" className="w-full" />
+              <div id="lerwa-qr-reader" className="w-full min-h-[260px]" />
             </div>
           )}
 
@@ -1254,8 +1302,8 @@ export default function LerwaDeliveryApp() {
             <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 font-semibold">
               {activeTab === "recent"
                 ? lang === "hi"
-                  ? "जब आप पिकअप करेंगे या QR स्कैन करेंगे, ऑर्डर खुद-ब-खुद यहाँ आ जाएगा।"
-                  : "Orders will appear here automatically when scanned at pickup."
+                  ? "जब आप QR स्कैन करके पिकअप कन्फर्म करेंगे, ऑर्डर खुद-ब-खुद यहाँ आ जाएगा।"
+                  : "Orders will appear here automatically after QR pickup confirmation."
                 : activeTab === "cancelled"
                 ? lang === "hi"
                   ? "कैंसिल किए गए ऑर्डर यहाँ दिखेंगे।"
@@ -1272,7 +1320,6 @@ export default function LerwaDeliveryApp() {
               const s = String(o.status || "").toLowerCase().trim();
               const isExchange = s.includes("exchange");
               const isDispatchedReady = DISPATCHED_STATUSES.has(s);
-              const isPickedOnce = pickupConfirmedIds.includes(String(o.id));
 
               return (
                 <div
@@ -1358,24 +1405,6 @@ export default function LerwaDeliveryApp() {
                       {o.pincode ? ` - ${o.pincode}` : ""}
                     </div>
                   </div>
-
-                  {activeTab === "recent" && !isDispatchedReady && (
-                    <button
-                      onClick={() => handlePickupToOutForDelivery(o)}
-                      disabled={updatingId === o.id}
-                      className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs cursor-pointer shadow-xs"
-                    >
-                      {updatingId === o.id
-                        ? "..."
-                        : isPickedOnce
-                        ? lang === "hi"
-                          ? "मार्क आउट फ़ॉर डिलीवरी (Out for Delivery) →"
-                          : "Mark Out for Delivery →"
-                        : lang === "hi"
-                        ? "कन्फर्म पिकअप (क्लिक करते ही Out for Delivery) →"
-                        : "Confirm Pickup (Marks Out for Delivery) →"}
-                    </button>
-                  )}
 
                   {activeTab === "recent" && isDispatchedReady && (
                     <div className="grid grid-cols-2 gap-2">
@@ -1467,6 +1496,113 @@ export default function LerwaDeliveryApp() {
           )}
         </div>
       </main>
+
+      {/* Immediate QR Scan Action Popup: Step 1 = Confirm Pickup, Step 2 = Confirm Delivery */}
+      {scanActionModal && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <span
+                className={`text-[11px] font-black px-2.5 py-1 rounded-full ${
+                  scanActionModal.step === "pickup"
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-emerald-100 text-emerald-800"
+                }`}
+              >
+                {scanActionModal.step === "pickup"
+                  ? lang === "hi"
+                    ? "पिकअप स्कैन"
+                    : "PICKUP SCAN"
+                  : lang === "hi"
+                  ? "डिलीवरी स्कैन"
+                  : "DELIVERY SCAN"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setScanActionModal(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 font-black text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-mono font-black text-slate-500">
+                #{String(scanActionModal.order.id).slice(0, 8)} •{" "}
+                {isCodOrder(scanActionModal.order)
+                  ? `COD ₹${scanActionModal.order.total_amount || scanActionModal.order.price || 0}`
+                  : `PAID ₹${scanActionModal.order.total_amount || scanActionModal.order.price || 0}`}
+              </div>
+              <h3 className="text-base font-black text-slate-900">
+                {scanActionModal.order.product_name ||
+                  scanActionModal.order.title ||
+                  "Garment Order"}
+              </h3>
+              <div className="text-xs font-bold text-slate-700">
+                {lang === "hi" ? "मात्रा (Qty):" : "Qty:"}{" "}
+                {scanActionModal.order.quantity || 1}
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs space-y-0.5 mt-2">
+                <div className="font-bold text-slate-900">
+                  {scanActionModal.order.customer_name || "Customer"}
+                </div>
+                <div className="text-slate-600">
+                  {scanActionModal.order.address ||
+                    scanActionModal.order.delivery_address ||
+                    "Pathrol / Madhupur"}
+                </div>
+              </div>
+            </div>
+
+            {scanActionModal.step === "pickup" ? (
+              <button
+                type="button"
+                disabled={updatingId === scanActionModal.order.id}
+                onClick={() => handleConfirmPickupPopup(scanActionModal.order)}
+                className="w-full py-3 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-black text-sm cursor-pointer shadow-md"
+              >
+                {updatingId === scanActionModal.order.id
+                  ? "..."
+                  : lang === "hi"
+                  ? "कन्फर्म पिकअप"
+                  : "Confirm Pickup"}
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={updatingId === scanActionModal.order.id}
+                  onClick={() => handleConfirmDeliveryPopup(scanActionModal.order)}
+                  className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm cursor-pointer shadow-md"
+                >
+                  {updatingId === scanActionModal.order.id
+                    ? "..."
+                    : lang === "hi"
+                    ? "डिलीवरी कन्फर्म करें"
+                    : "Confirm Delivery"}
+                </button>
+                <button
+                  type="button"
+                  disabled={updatingId === scanActionModal.order.id}
+                  onClick={async () => {
+                    const ok = await updateOrderStatus(
+                      scanActionModal.order.id,
+                      "cancelled"
+                    );
+                    if (ok) {
+                      setScanActionModal(null);
+                      setActiveTab("cancelled");
+                    }
+                  }}
+                  className="w-full py-2.5 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-black text-xs cursor-pointer"
+                >
+                  {lang === "hi" ? "✕ कैंसिल" : "✕ Cancel"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {codModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
