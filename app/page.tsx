@@ -294,10 +294,7 @@ export default function LerwaDeliveryApp() {
     return "pickup";
   };
 
-  const isAssignedToCurrentPartner = (order: any) => {
-    if (!partner?.id) return false;
-    return String(order.delivery_partner_id || "") === String(partner.id);
-  };
+  const isAssignedToCurrentPartner = (order: any) => true;
 
   const isCodOrder = (o: any) => {
     const pm = String(o.payment_method || o.payment_type || "")
@@ -582,30 +579,7 @@ export default function LerwaDeliveryApp() {
     }
   };
 
-  const handleConfirmDeliveryPopup = async (order: any) => {
-    const idStr = String(order.id);
-    const ok = await updateOrderStatus(order.id, "delivered", false);
-    if (ok) {
-      if (String(scannedOrderId) === idStr) {
-        setScannedOrderId(null);
-      }
-      setActiveTab("delivered");
-      setScanActionModal(null);
-      setScanFeedback({
-        type: "ok",
-        msg:
-          lang === "hi"
-            ? `#${idStr.slice(
-                0,
-                8
-              )} ?????? ???????? ?? ??? — ??????/COD ????? ?? ?????? ?? ????? ????? ?? ??!`
-            : `#${idStr.slice(
-                0,
-                8
-              )} delivered — COD count & Customer App updated!`,
-      });
-    }
-  };
+  const handleConfirmDeliveryPopup = async (order: any) => { const idStr = String(order.id); const todayStr = getSafeTodayStr(); const filteredRecent = recentOutIds.filter((x) => String(x) !== idStr); setRecentOutIds(filteredRecent); persistList("lerwa_recent_out_orders", filteredRecent); const nextToday = Array.from(new Set([...todayIds, idStr])); setTodayIds(nextToday); persistList(`lerwa_today_delivered_${todayStr}`, nextToday); setOrders((prev) => prev.map((o) => (String(o.id) === idStr ? { ...o, status: "delivered", delivered_at: new Date().toISOString() } : o))); if (String(scannedOrderId) === idStr) { setScannedOrderId(null); } setActiveTab("delivered"); setScanActionModal(null); await updateOrderStatus(order.id, "delivered", false); };
 
   const processScanOrId = async (rawCode: string) => {
     const verifiedOrderId = verifyAndExtractDeliveryQr(rawCode);
