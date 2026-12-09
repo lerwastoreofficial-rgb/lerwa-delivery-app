@@ -154,6 +154,109 @@ export default function LerwaDeliveryApp() {
     } catch {}
   };
 
+  const processScanOrId = async (rawCode: string) => {
+    const verifiedOrderId = verifyAndExtractDeliveryQr(rawCode);
+    if (!verifiedOrderId) {
+      setScanFeedback({
+        type: "err",
+        msg:
+          lang === "hi"
+            ? "यह QR मान्य नहीं है! केवल Lerwa Delivery App के लिए बना वेंडर बिल QR ही स्कैन होगा।"
+            : "Unauthorized or invalid QR! Only Lerwa Store delivery QR codes are accepted by this app.",
+      });
+      return;
+    }
+
+    const latestOrders = await fetchOrders();
+    const pool = latestOrders.length > 0 ? latestOrders : orders;
+
+    const matched = pool.find((o) => {
+      const idStr = String(o.id || "").toUpperCase();
+      const shortId = idStr.slice(0, 8);
+      const orderNum = String(o.order_number || "").trim().toUpperCase();
+      return (
+        idStr === verifiedOrderId ||
+        shortId === verifiedOrderId ||
+        (orderNum && orderNum === verifiedOrderId) ||
+        idStr.startsWith(verifiedOrderId)
+      );
+    });
+
+    if (!matched) {
+      setScannedOrderId(null);
+      setScanFeedback({
+        type: "err",
+        msg:
+          lang === "hi"
+            ? `ऑर्डर "${verifiedOrderId}" डेटाबेस में नहीं मिला!`
+            : `Order "${verifiedOrderId}" not found!`,
+      });
+      return;
+    }
+
+    const matchedIdStr = String(matched.id);
+    const bucket = getBucket(matched);
+    const s = String(matched.status || "").toLowerCase().trim();
+    const shortTag = `#${matchedIdStr.slice(0, 8)}`;
+
+    if (bucket === "cancelled") {
+      setScannedOrderId(matched.id);
+      setActiveTab("cancelled");
+      setScanFeedback({
+        type: "err",
+        msg:
+          lang === "hi"
+            ? `यह ऑर्डर (${shortTag}) पहले ही कैंसिल हो चुका है।`
+            : `Order (${shortTag}) is already Cancelled.`,
+      });
+    } else if (!isPickupCompleted(matched)) {
+      setScannedOrderId(matched.id);
+      setActiveTab("recent");
+      setScanActionModal({ order: matched, step: "pickup" });
+      setScanFeedback(null);
+    } else if (bucket === "out") {
+      if (matched.delivery_partner_id && !isAssignedToCurrentPartner(matched)) {
+        setScanFeedback({
+          type: "err",
+          msg:
+            lang === "hi"
+              ? `यह ऑर्डर (${shortTag}) दूसरे डिलीवरी बॉय के पास Out for Delivery है।`
+              : `Order ${shortTag} is out for delivery with another partner.`,
+        });
+        return;
+      }
+      setScannedIds((prev) => (prev.includes(matchedIdStr) ? prev : [...prev, matchedIdStr]));
+      setScannedOrderId(matched.id);
+      setActiveTab("recent");
+      setScanActionModal({ order: matched, step: "delivery" });
+      setScanFeedback(null);
+    } else if (bucket === "return_exchange") {
+      setScannedIds((prev) => (prev.includes(matchedIdStr) ? prev : [...prev, matchedIdStr]));
+      setScannedOrderId(matched.id);
+      setActiveTab("return_exchange");
+      setScanFeedback({
+        type: "ok",
+        msg:
+          lang === "hi"
+            ? `रिटर्न/एक्सचेंज ऑर्डर (${shortTag}) मिला — ${
+                s === "picked_up_return" ? "दुकान पर जमा करें" : "कस्टमर से पिकअप करें"
+              }।`
+            : `Return/Exchange order (${shortTag}) found.`,
+      });
+    } else {
+      setScannedOrderId(matched.id);
+      setActiveTab("delivered");
+      setScanFeedback({
+        type: "ok",
+        msg:
+          lang === "hi"
+            ? `ऑर्डर (${shortTag}) पहले ही डिलीवर हो चुका है।`
+            : `Order ${shortTag} is already delivered.`,
+      });
+    }
+
+    setScanInput("");
+  };
   useEffect(() => {
     const tStr = getSafeTodayStr();
     const sStr = getSafeSixMonthsAgoStr();
