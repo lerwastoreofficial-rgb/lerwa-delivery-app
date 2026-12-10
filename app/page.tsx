@@ -82,6 +82,36 @@ const formatOrderDate = (o: any) => {
       });
 };
 
+async function updateOrderStatusSafely(orderId: any, newStatus: string) {
+  const nowIso = new Date().toISOString();
+  const cleanSt = String(newStatus || "").toLowerCase().trim();
+  const isDel = cleanSt === "delivered";
+  const isDisp = [
+    "dispatched",
+    "shipped",
+    "out_for_delivery",
+    "out for delivery",
+    "picked_up",
+    "picked up",
+  ].includes(cleanSt);
+
+  const payload: Record<string, any> = isDel
+    ? { status: newStatus, delivered_at: nowIso }
+    : isDisp
+    ? { status: newStatus, dispatched_at: nowIso }
+    : { status: newStatus };
+
+  const firstTry = await supabase.from("orders").update(payload).eq("id", orderId);
+  if (
+    firstTry.error &&
+    (String(firstTry.error.message || "").includes("column") ||
+      String(firstTry.error.message || "").includes("schema cache"))
+  ) {
+    return await supabase.from("orders").update({ status: newStatus }).eq("id", orderId);
+  }
+  return firstTry;
+}
+
 export default function LerwaDeliveryApp() {
   const [partner, setPartner] = useState<any>(null);
   const [phone, setPhone] = useState("");
